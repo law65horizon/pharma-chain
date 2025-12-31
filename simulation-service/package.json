@@ -1,0 +1,48 @@
+{
+  "name": "pharma-iot-simulation",
+  "version": "1.0.0",
+  "description": "IoT simulation service for pharmaceutical supply chain cold chain monitoring",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "npm run build && node dist/index.js",
+    "dev": "ts-node src/index.ts",
+    "watch": "nodemon --watch src --exec ts-node src/index.ts",
+    "clean": "rm -rf dist",
+    "test": "jest",
+    "lint": "eslint src --ext .ts"
+  },
+  "keywords": [
+    "blockchain",
+    "iot",
+    "pharmaceutical",
+    "cold-chain",
+    "substrate",
+    "polkadot"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@polkadot-api/descriptors": "file:.papi\\descriptors",
+    "@polkadot-labs/hdkd": "^0.0.26",
+    "@polkadot/keyring": "^14.0.1",
+    "@polkadot/util": "^14.0.1",
+    "@polkadot/util-crypto": "^14.0.1",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "polkadot-api": "^1.17.2"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.5",
+    "@typescript-eslint/eslint-plugin": "^8.19.1",
+    "@typescript-eslint/parser": "^8.19.1",
+    "eslint": "^9.18.0",
+    "nodemon": "^3.1.9",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "version": 0,
+  "descriptorPath": ".papi\\descriptors",
+  "entries": {
+    "phamachain": {
+      "wsUrl": "ws://127.0.0.1:9944",
+      "metadata": ".papi\\metadata\\phamachain.scale",
+      "genesis": "0xf77595b27d719b2e2e9fb885200eedeb617a3396221e90063107300f921b0444",
+      "codeHash": "0x17616a168922002ee58e10e698d207a40b6b38d8f37b649e3874bd6124287bd6"
+    }
+  }
+}
