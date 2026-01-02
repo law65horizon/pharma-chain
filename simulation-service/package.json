@@ -28,13 +28,18 @@
     "@polkadot/keyring": "^14.0.1",
     "@polkadot/util": "^14.0.1",
     "@polkadot/util-crypto": "^14.0.1",
+    "aedes": "^0.51.3",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "polkadot-api": "^1.17.2"
+    "mongodb": "^7.0.0",
+    "mqtt": "^5.14.1",
+    "polkadot-api": "^1.17.2",
+    "ws": "^8.18.3"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.5",
+    "@types/ws": "^8.18.1",
     "@typescript-eslint/eslint-plugin": "^8.19.1",
     "@typescript-eslint/parser": "^8.19.1",
     "eslint": "^9.18.0",

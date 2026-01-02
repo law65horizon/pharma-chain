@@ -438,7 +438,37 @@ export async function startServer(port: number = 3001) {
       console.log(`  POST /control/stop-all    - Stop all sensors`);
       console.log(`  POST /control/reset       - Reset simulation`);
       console.log('='.repeat(60) + '\n');
-    });
+
+      
+    })
+
+    await simulationService.addSensor('sensor-001', 0, 2, 8, 8)
+    
+    // Display status every minute
+    setInterval(() => {
+      const status = simulationService!.getStatus();
+      console.log('\n' + '='.repeat(60));
+      console.log('SIMULATION STATUS');
+      console.log('='.repeat(60));
+      console.log(`Connected: ${status.connected ? '✓' : '✗'}`);
+      console.log(`Active Sensors: ${status.sensors?.filter(s => s.active).length || 0}`);
+      
+      if (status.sensors) {
+        for (const sensor of status.sensors) {
+          const latest = sensor.latestReading;
+          console.log(
+            `\n${sensor.deviceId}: ${sensor.active ? 'ACTIVE' : 'STOPPED'}`
+          );
+          console.log(`  Batch: ${sensor.batchId}`);
+          if (latest) {
+            console.log(
+              `  Latest: ${latest.temperature.toFixed(1)}°C at ${latest.timestamp.toLocaleTimeString()}`
+            );
+          }
+        }
+      }
+      console.log('='.repeat(60) + '\n');
+    }, 60 * 1000);;
 
     // Graceful shutdown
     process.on('SIGINT', async () => {

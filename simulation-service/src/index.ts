@@ -3,9 +3,10 @@
 // Simulates IoT sensors and gateway for pharmaceutical cold chain monitoring
 // Using Polkadot API (PAPI) - Modern, non-deprecated API
 // ============================================
-
-import { createClient, PolkadotClient, Binary, Enum, TypedApi } from 'polkadot-api';
-import { getWsProvider } from 'polkadot-api/ws-provider/web';
+// import { ChainDispatchError } from "@polkadot-api/descriptors"
+import { WebSocketServer } from 'ws';
+import { createClient, PolkadotClient, Binary, Enum, TypedApi, InvalidTxError, TransactionValidityError, } from 'polkadot-api';
+import { getWsProvider, WsJsonRpcProvider } from 'polkadot-api/ws-provider/web';
 import { sr25519CreateDerive } from '@polkadot-labs/hdkd';
 import {
   sr25519,
@@ -17,13 +18,17 @@ import {
 import { getPolkadotSigner, } from 'polkadot-api/signer';
 import crypto from 'crypto';
 import { withPolkadotSdkCompat } from 'polkadot-api/polkadot-sdk-compat';
-import { Phamachain, phamachain, } from '@polkadot-api/descriptors';
+import { Phamachain, phamachain, PhamachainDispatchError, PhamachainErrors } from '@polkadot-api/descriptors';
 import { blake2AsU8a, cryptoWaitReady } from '@polkadot/util-crypto';
 import Keyring from '@polkadot/keyring';
 import { numberToU8a, stringToU8a, u8aToHex } from '@polkadot/util';
 import { KeyringPair } from '@polkadot/keyring/types';
 import { HexString } from '@polkadot/util/types';
 import { computeMerkleRoot } from './merkle'
+import { Db, MongoClient, ServerApiVersion } from 'mongodb';
+import Aedes from 'aedes';
+import e from 'express';
+import { error } from 'console';
 
 // ============================================
 // TYPES & INTERFACES
@@ -45,6 +50,7 @@ interface SensorReading {
   humidity: number | null;
   timestamp: Date;
   location: string;
+  breached: boolean;
 }
 
 interface BatchedReading {
@@ -164,9 +170,14 @@ class SensorSimulator {
   private readings: SensorReading[] = [];
   private intervalHandle: NodeJS.Timeout | null = null;
   private isRunning: boolean = false;
+  private onBreach?: (reading: SensorReading) => void
 
   constructor(config: SensorConfig) {
     this.config = config;
+  }
+
+  public setOnBreach(callback: (reading: SensorReading) => void): void {
+    this.onBreach = callback;
   }
 
   /**
@@ -231,6 +242,7 @@ class SensorSimulator {
       humidity,
       timestamp: new Date(),
       location: 'Simulated-Sensor',
+      breached: shouldBreach,
     };
 
     this.readings.push(reading);
@@ -239,6 +251,11 @@ class SensorSimulator {
       `[Sensor ${this.config.deviceId}] Reading: ${temperature.toFixed(1)}°C, ${humidity}%`,
       shouldBreach ? '⚠️ BREACH' : '✓'
     );
+    if (shouldBreach) {
+      this.onBreach?.(reading)
+    }
+
+    publishReadingToBatch(reading)
   }
 
   /**
@@ -281,8 +298,10 @@ class Gateway {
   private account: any | null = null;
   private batchInterval: NodeJS.Timeout | null = null;
   private isConnected: boolean = false;
-  private wsProvider: any = null;
+  private wsProvider: WsJsonRpcProvider | null = null;
   private api: TypedApi<Phamachain> | null = null;
+  private mongodbClient: MongoClient | null = null;
+  private db: Db | null = null;
 
   constructor(config: GatewayConfig) {
     this.config = config;
@@ -294,7 +313,18 @@ class Gateway {
   async initialize(wsUrl: string = 'ws://127.0.0.1:9944'): Promise<void> {
     try {
       console.log('[Gateway] Initializing...');
+      const uri = "mongodb+srv://michaelnana656_db_user:ypW7cGsiiFigBMPe@cluster0.7nzzbma.mongodb.net/?appName=Cluster0";
 
+      this.mongodbClient = new MongoClient(uri, {
+        serverApi: {
+          version: ServerApiVersion.v1,
+          strict: true,
+          deprecationErrors: true
+        }
+      })
+      await this.mongodbClient.connect();
+      this.db =  await this.mongodbClient.db("coldchain")
+      console.log("Pinged your deployment. You successfully connected to MongoDB!");
       // Create WebSocket provider
       this.wsProvider = getWsProvider(wsUrl);
 
@@ -339,11 +369,8 @@ class Gateway {
       this.config.devicePair,
     );
     this.config.deviceSignature = deviceSignature
-    // console.log(
-    //   Binary.fromBytes(stringToU8a(config.deviceId)).asHex(),
-    //   Binary.fromBytes(this.config.devicePair.publicKey).asHex(),
-    //   Binary.fromHex(deviceSignature).asHex()
-    // )
+
+    console.log({deviceSignature})
     const tx = this.api?.tx.IotMonitoring.register_device({
       device_id: Binary.fromBytes(stringToU8a(config.deviceId)),
       public_key: Binary.fromBytes(this.config.devicePair.publicKey),
@@ -358,28 +385,66 @@ class Gateway {
 
     const signer = getPolkadotSigner(this.account.publicKey, 'Sr25519', this.account.sign)
 
-    const result = await tx.signAndSubmit(signer)
-
-    if (result.ok) {
-      console.log(
-        "sensor registered:", config.deviceId
-      );
-    } else {
-          console.log("failed with error:", result.dispatchError);
-
-          if (result.dispatchError.type === "Module") {
-            // const {name, docs} = result.dispatchError.value;
-            console.log(result.dispatchError.type)
+    return new Promise<void>((resolve, reject) => {
+      const sub = tx.signSubmitAndWatch(signer).subscribe({
+        next: (event) => {
+          if (
+            event.type !== "finalized" &&
+            !(event.type === "txBestBlocksState" && event.found)
+          ) {
+            return;
           }
-    }
 
+          sub.unsubscribe();
+
+          // ✅ SUCCESS
+          if (event.ok) {
+            this.attachSensor(config);
+            return resolve();
+          }
+
+          // ❌ ERROR — inspect
+          const err: any = event.dispatchError;
+
+          const isAlreadyRegistered =
+            err?.type === "Module" &&
+            err?.value?.value?.type === "DeviceAlreadyRegistered";
+
+          if (isAlreadyRegistered) {
+            this.attachSensor(config);
+            return resolve();
+          }
+
+          reject(err);
+        },
+
+        error: (e) => {
+          sub.unsubscribe();
+          reject(e);
+        },
+      });
+    });
+  }
+
+  private attachSensor(config: SensorConfig) {
     const sensor = new SensorSimulator(config);
 
-    
+    sensor.setOnBreach(async (reading: SensorReading) => {
+      console.log(
+        `[Gateway] ⚠️ TEMPERATURE BREACH DETECTED!`,
+        reading.temperature,
+        reading.humidity,
+        `Device: ${reading.deviceId}`,
+      );
+    });
+
     this.sensors.set(config.deviceId, sensor);
-    
-    console.log(`[Gateway] Registered sensor ${config.deviceId} for batch ${config.batchId}`);
+
+    console.log(
+        `[Gateway] Registered sensor ${config.deviceId} for batch ${config.batchId}`,
+    );
   }
+
 
   /**
    * Start a sensor
@@ -531,14 +596,13 @@ class Gateway {
   //   }
   // }
   private async sendBatchToBlockchain(
-  batchId: number,
-  readings: SensorReading[]
-): Promise<void> {
-  if (!this.client || !this.account || !this.config.deviceSignature) {
-    throw new Error('Gateway not initialized');
-  }
+    batchId: number,
+    readings: SensorReading[]
+  ): Promise<void> {
+    if (!this.client || !this.account || !this.config.deviceSignature) {
+      throw new Error('Gateway not initialized');
+    }
 
-  // for (const reading of readings) {
     let attempts = 0;
     const maxAttempts = 3;
 
@@ -565,76 +629,68 @@ class Gateway {
 
     // Always wait between readings, even on success
     await new Promise(resolve => setTimeout(resolve, 2000));
-  // }
-}
+  }
 
   /**
    * Submit a single reading to the blockchain using PAPI
    */
   private async submitReadings(batchId: number, readings: SensorReading[]): Promise<void> {
-    if (!this.client || !this.account || !this.api) {
+    if (!this.client || !this.account || !this.api || !this.db) {
       throw new Error('Gateway not initialized');
     }
 
-    try {
-      // const tempValue = Math.round(reading.temperature * 10);
-      // Create the transaction
-      // const deviceIdStr: string = "my-device-123"; // your current string
-      const deviceIdBytes: Binary = Binary.fromText(readings[0].deviceId)
-      const merkleRootHex = computeMerkleRoot(readings);
-      const merkleRoot: Binary = Binary.fromHex(merkleRootHex); // 32 bytes
-      console.log({merkleRoot: merkleRoot.asHex()}, readings[0].timestamp, readings[readings.length-1].timestamp)
-      // console.log({reading})
-      // // const sl = Enum("OK")
-      const tx = this.api.tx.IotMonitoring.submit_anchor({
-        batch_id: BigInt(batchId),
-        device_id: deviceIdBytes,
-        compliance_flag: Enum("Ok"),
-        merkle_root: merkleRoot,
-        from_ts: BigInt(readings[0].timestamp.getTime()),
-        to_ts: BigInt(readings[readings.length-1].timestamp.getTime()),
-        storage_uri: deviceIdBytes
-        // temperature: tempValue,
-        // humidity: reading.humidity,
-        // location_id: this.config.location,
-        // is_simulated: true,
-      });
+    // try {
+    const deviceIdBytes: Binary = Binary.fromText(readings[0].deviceId)
+    const merkleRootHex = computeMerkleRoot(readings);
+    const merkleRoot: Binary = Binary.fromHex(merkleRootHex); // 32 bytes
 
-      // const tx = api.tx.PharmaProduct.register_product({
-      //   generic_name: Binary.fromText("owoej"),
-      //   brand_name: Binary.fromText("owoej"),
-      //   dosage_form: Binary.fromText("owoej"),
-      //   strength: Binary.fromText("owoej"),
-      //   ndc_code: Binary.fromText("owoej"),
-      //   storage_temp_max: 13,
-      //   storage_temp_min: 10
-      // })
+    const tx = this.api.tx.IotMonitoring.submit_anchor({
+      batch_id: BigInt(batchId),
+      device_id: deviceIdBytes,
+      compliance_flag: !readings.some(reading => reading.breached) ? Enum("Ok") : Enum("TempBreach"),
+      merkle_root: merkleRoot,
+      from_ts: BigInt(readings[0].timestamp.getTime()),
+      to_ts: BigInt(readings[readings.length-1].timestamp.getTime()),
+      storage_uri: deviceIdBytes
+    });
 
-      // Sign and submit
-      const signer = getPolkadotSigner(
-        this.account.publicKey,
-        'Sr25519',
-        // async (input) => this.account!.sign(input)
-        this.account.sign
-      );
-      const result = await tx.signAndSubmit(signer);
-      
-      if (result.ok) {
-        console.log(
-        `[Gateway] ✓ Reading recorded: Batch ${batchId}`
-      );
-      } else {
-          console.log("failed with error:", result.dispatchError);
-
-          if (result.dispatchError.type === "Module") {
-            // const {name, docs} = result.dispatchError.value;
-            console.log(result.dispatchError.type)
+    // Sign and submit
+    const signer = getPolkadotSigner(
+      this.account.publicKey,
+      'Sr25519',
+      // async (input) => this.account!.sign(input)
+      this.account.sign
+    );
+    return new Promise<void>((resolve, reject) => {
+      const sub = tx.signSubmitAndWatch(signer).subscribe({
+        next: async (event) => {
+          if (
+            event.type !== "finalized" && 
+            !(event.type === "txBestBlocksState" && event.found)
+          ) {
+            return
           }
-      }
-    } catch (error) {
-      console.error('[Gateway] Error submitting reading:', error);
-      throw error;
-    }
+
+          sub.unsubscribe();
+
+          if (event.ok) {
+            console.log(
+              `[Gateway] ✓ Reading recorded: Batch ${batchId}`
+            );
+            const send = await this.db?.collection('temperature-readings').insertMany(readings)
+            console.log(send?.acknowledged)
+            resolve()
+          }
+          const err = event.dispatchError
+
+          reject(err)
+        }, 
+        error: (e) => {
+          sub.unsubscribe()
+          reject(e)
+        }
+      })
+    })
   }
 
   /**
@@ -682,6 +738,9 @@ class Gateway {
       await this.client.destroy();
       this.client = null;
     }
+
+    //close monogo db connection
+    await this.mongodbClient?.close()
 
     // if (this.wsProvider) {
     //   this.wsProvider.disconnect();
@@ -752,12 +811,16 @@ class SimulationService {
       normalTempMin: tempMin,
       normalTempMax: tempMax,
       breachProbability,
-      readingIntervalMs: 5 * 1000, // 5 minutes
-      // readingIntervalMs: 5 * 60 * 1000, // 5 minutes
+      readingIntervalMs: 10 * 1000, // 5 minutes
+      // readingIntervalMs: 1 * 60 * 1000, // 5 minutes
     };
 
-    await this.gateway.registerSensor(config);
-    this.gateway.startSensor(deviceId);
+    // try {
+      await this.gateway.registerSensor(config);
+      this.gateway.startSensor(deviceId);
+    // } catch (error) {
+      
+    // }
   }
 
   /**
@@ -824,20 +887,26 @@ async function main() {
     // Initialize service
     await service.initialize('ws://127.0.0.1:9944', '//Alice');
 
-    console.log('\n[Main] Adding sensors for demo...\n');
+    try {
+      console.log('\n[Main] Adding sensors for demo...\n');
+  
+      // Scenario 1: Normal batch
+      await service.addSensor('sensor-001', 0, 2, 8, 8);
+      // Scenario 2: Problematic batch
+      await service.addSensor('sensor-003', 2, 2, 8, 20);
+  
+      // // Scenario 3: Another normal batch
+      await service.addSensor('sensor-002', 3, 2, 8, 3);
+      console.log('\n[Main] Sensors started. Monitoring batches...');
+      console.log('[Main] Readings will be sent to blockchain every 15 minutes');
+      console.log('[Main] Press Ctrl+C to stop\n');
+    } catch (error: any) {
+      if (error.value.type === 'IotMonitoring') {
+        console.log("Inner catch logged the error:", error.message)
+      } else throw error
+    }
 
-    // Scenario 1: Normal batch
-    await service.addSensor('sensor-001', 0, 2, 8, 2);
-
-    // Scenario 2: Problematic batch
-    // service.addSensor('sensor-002', 2, 2, 8, 20);
-
-    // // Scenario 3: Another normal batch
-    // service.addSensor('sensor-003', 3, 2, 8, 3);
-
-    console.log('\n[Main] Sensors started. Monitoring batches...');
-    console.log('[Main] Readings will be sent to blockchain every 15 minutes');
-    console.log('[Main] Press Ctrl+C to stop\n');
+    startWebSocketServer(parseInt(process.env.API_PORT || '3001'))
 
     // Display status every minute
     setInterval(() => {
@@ -881,6 +950,112 @@ async function main() {
 // Run if this is the main module
 if (require.main === module) {
   main();
+}
+
+const aedes = new Aedes({
+  authenticate: (client, username, password, callback) => {
+    callback(null, true)
+  },
+  authorizeSubscribe: (client, subscribe, callback) => {
+    callback(null,)
+  }
+})
+
+let wss: WebSocketServer | null = null;
+
+function startWebSocketServer(port: number = 3001) {
+  if (wss) {
+    console.log('[WebSocket] Server already running');
+    return;
+  }
+
+  wss = new WebSocketServer({ port });
+  console.log('[MQTT] WebSocket bridge running on ws://localhost:3001');
+
+  wss.on('connection', (ws) => {
+    console.log('[MQTT-WS] Client connected');
+    const mqttWsClient = aedes.publish
+
+    // ws.on('message', (data) => {
+    //   try {
+    //     const msg = JSON.parse(data.toString());
+    //     if (msg.type === 'subscribe' && msg.batchId !== undefined) {
+    //       ws.send(JSON.stringify({ type: 'subscribed', batchId: msg.batchId }));
+    //       console.log(`[WebSocket] Client subscribed to batch ${msg.batchId}`);
+    //     }
+    //   } catch (e) {
+    //     console.error('[WebSocket] Invalid message:', e);
+    //   }
+    // });
+
+    ws.on('message', (data) => {
+      try {
+        const msg = JSON.parse(data.toString());
+        if (msg.command === 'subscribe' && msg.topic) {
+          ws.send(JSON.stringify({ status: 'subscribed', topic: msg.topic }));
+          console.log(`[WebSocket] Client subscribed to batch ${msg.batchId}`);
+        }
+      } catch (e) {
+        console.error('[WebSocket] Invalid message:', e);
+      }
+    });
+
+    ws.on('close', () => {
+      console.log('[WebSocket] Client disconnected');
+    });
+
+    aedes.on('publish', (packet, client) => {
+      if(packet.topic.startsWith('coldchain/batch/')) {
+        wss?.clients.forEach((clientWs) => {
+          if(clientWs.readyState === clientWs.OPEN) {
+            clientWs.send(JSON.stringify({
+              topic: packet.topic,
+              payload: packet.payload.toString()
+            }))
+          }
+        })
+      }
+    })
+    
+  });
+}
+
+// Broadcast new reading to all connected clients
+// Replace the old broadcastReading function with this:
+function publishReadingToBatch(reading: SensorReading) {
+  const topic = `coldchain/batch/${reading.batchId}`;
+
+  const payload = JSON.stringify({
+    type: 'reading',
+    reading: {
+      deviceId: reading.deviceId,
+      batchId: reading.batchId,
+      temperature: reading.temperature,
+      humidity: reading.humidity,
+      timestamp: reading.timestamp.getTime(),
+      location: reading.location,
+      breached: reading.breached,
+    },
+    timestamp: Date.now(),
+  });
+
+  aedes.publish(
+    {
+      topic, 
+      payload: Buffer.from(payload),
+      qos: 1,
+      retain: false,
+      cmd: 'publish',
+      dup: false
+    }, 
+      (err) => {
+        if (err) {
+        console.error(`[MQTT] Failed to publish to ${topic}:`, err);
+      } else {
+        console.log(`[MQTT] Published reading for batch ${reading.batchId} → ${topic}`);
+      }
+    }
+  )
 }
 
 // ============================================
