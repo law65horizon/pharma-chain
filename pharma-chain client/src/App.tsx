@@ -38,6 +38,7 @@ import DistributorBatchDetails from './components/distributor/DistributorBatchDe
 import DistributorTransfer from './components/distributor/DistributorTransfer';
 import VerifyAndDispense from './components/pharmacy/VerifyAndDispense';
 import PharmacyIncomingTransfers from './components/pharmacy/PharmacyIncomingTransfers';
+import ColdChainMonitor from './pages/Monitor';
 
 // Protected Route Component
 const ProtectedRoute: React.FC<{ 
@@ -326,6 +327,16 @@ const AppContent: React.FC = () => {
             <ProtectedRoute allowedRoles={[OrganizationType.Pharmacy]}>
               <PharmacyIncomingTransfers />
             </ProtectedRoute>
+          } 
+        />
+
+
+        <Route 
+          path="manufacturer/monitor/:batchId" 
+          element={
+            // <ProtectedRoute allowedRoles={[OrganizationType.Pharmacy, OrganizationType.Distributor, OrganizationType.Manufacturer, OrganizationType.Regulator]}>
+              <ColdChainMonitor />
+            // </ProtectedRoute>
           } 
         />
 

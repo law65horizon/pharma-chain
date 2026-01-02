@@ -299,3 +299,336 @@ const Login: React.FC = () => {
 };
 
 export default Login;
+
+// src/components/auth/Login.tsx
+
+// import React, { useEffect, useState } from 'react';
+// import { useNavigate } from 'react-router-dom';
+// import { useAuth } from '../../contexts/AuthContext';
+// import { useBlockchain } from '../../contexts/BlockChainContext';
+// import { InjectedAccountWithMeta } from '@polkadot/extension-inject/types';
+// import { OrganizationType } from '../../types';
+// import './Login.css';
+
+// const Login: React.FC = () => {
+//   const navigate = useNavigate();
+//   const { 
+//     accounts, 
+//     selectedAccount, 
+//     organization, 
+//     isLoadingOrg,
+//     extensionEnabled,
+//     enableExtension,
+//     selectAccount,
+//   } = useAuth();
+  
+//   const { isConnected, connect, error: blockchainError } = useBlockchain();
+
+//   const [selectedAccountAddress, setSelectedAccountAddress] = useState<string>('');
+//   const [error, setError] = useState<string | null>(null);
+//   const [isConnecting, setIsConnecting] = useState(false);
+//   const [showInfo, setShowInfo] = useState(false);
+
+//   // Connect to blockchain on mount
+//   useEffect(() => {
+//     const connectToBlockchain = async () => {
+//       if (!isConnected) {
+//         setIsConnecting(true);
+//         try {
+//           await connect();
+//         } catch (err) {
+//           console.error('Failed to connect to blockchain:', err);
+//           setError('Failed to connect to blockchain. Make sure your node is running on ws://127.0.0.1:9944');
+//         } finally {
+//           setIsConnecting(false);
+//         }
+//       }
+//     };
+
+//     connectToBlockchain();
+//   }, []);
+
+//   // Handle wallet connection
+//   const handleConnectWallet = async () => {
+//     setError(null);
+//     setShowInfo(false);
+
+//     try {
+//       const allAccounts = await enableExtension();
+      
+//       if (allAccounts.length === 0) {
+//         setShowInfo(true);
+//         setError('No accounts found. Please create an account in Polkadot.js extension.');
+//         return;
+//       }
+//     } catch (err) {
+//       console.error('Error enabling extension:', err);
+//       setShowInfo(true);
+//       setError('Failed to connect to Polkadot.js extension. Please install it first.');
+//     }
+//   };
+
+//   // Handle account selection
+//   const handleAccountChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+//     const address = e.target.value;
+//     setSelectedAccountAddress(address);
+//     setError(null);
+
+//     if (!address) return;
+
+//     const account = accounts.find(acc => acc.address === address);
+//     if (account) {
+//       try {
+//         await selectAccount(account);
+//       } catch (err) {
+//         console.error('Error selecting account:', err);
+//         setError('Failed to load organization data');
+//       }
+//     }
+//   };
+
+//   // Handle login
+//   const handleLogin = async (e: React.FormEvent) => {
+//     e.preventDefault();
+//     setError(null);
+
+//     if (!selectedAccount) {
+//       setError('Please select an account');
+//       return;
+//     }
+
+//     if (!organization) {
+//       setError('No organization found for this account. Please register your organization first.');
+//       return;
+//     }
+
+//     // Navigate to appropriate dashboard based on organization type
+//     switch (organization.orgType) {
+//       case OrganizationType.Manufacturer:
+//         navigate('/manufacturer/dashboard');
+//         break;
+//       case OrganizationType.Distributor:
+//         navigate('/distributor/dashboard');
+//         break;
+//       case OrganizationType.Pharmacy:
+//         navigate('/pharmacy/dashboard');
+//         break;
+//       case OrganizationType.Regulator:
+//         navigate('/regulator/dashboard');
+//         break;
+//       default:
+//         setError('Unknown organization type');
+//     }
+//   };
+
+//   const getOrgTypeLabel = (orgType: OrganizationType): string => {
+//     const labels = {
+//       [OrganizationType.Manufacturer]: '🏭 Manufacturer',
+//       [OrganizationType.Distributor]: '🚚 Distributor',
+//       [OrganizationType.Pharmacy]: '💊 Pharmacy',
+//       [OrganizationType.Regulator]: '🏛️ Regulator',
+//     };
+//     return labels[orgType] || orgType;
+//   };
+
+//   const getStatusColor = (status: string): string => {
+//     return status === 'Active' ? '#22c55e' : '#ef4444';
+//   };
+
+//   return (
+//     <div className="login-page">
+//       <div className="login-container">
+//         {/* Logo Section */}
+//         <div className="logo-section">
+//           <div className="logo-icon">
+//             <svg viewBox="0 0 24 24">
+//               <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14h-4v-2h4v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
+//             </svg>
+//           </div>
+//           <h1>Pharma Supply Chain</h1>
+//           <p className="subtitle">Secure blockchain-powered pharmaceutical tracking</p>
+//         </div>
+
+//         {/* Connection Status */}
+//         <div className={`connection-status ${isConnected ? 'connected' : 'disconnected'}`}>
+//           <span className={`status-dot ${isConnected ? 'connected' : 'disconnected'}`}></span>
+//           <span className={`status-text ${isConnected ? 'connected' : 'disconnected'}`}>
+//             {isConnecting 
+//               ? 'Connecting to blockchain...' 
+//               : isConnected 
+//                 ? 'Connected to blockchain' 
+//                 : 'Not connected to blockchain'}
+//           </span>
+//         </div>
+
+//         {/* Error Alert */}
+//         {error && (
+//           <div className="alert alert-error">
+//             <strong>⚠️ Error:</strong> {error}
+//           </div>
+//         )}
+
+//         {/* Info Alert */}
+//         {showInfo && (
+//           <div className="alert alert-info">
+//             <strong>ℹ️ Info:</strong> Please install Polkadot.js extension and create/import an account.
+//             <a 
+//               href="https://polkadot.js.org/extension/" 
+//               target="_blank" 
+//               rel="noopener noreferrer"
+//               style={{ color: '#1e40af', textDecoration: 'underline', marginLeft: '8px' }}
+//             >
+//               Get Extension
+//             </a>
+//           </div>
+//         )}
+
+//         {/* Blockchain Error */}
+//         {blockchainError && (
+//           <div className="alert alert-error">
+//             <strong>⚠️ Blockchain Error:</strong> {blockchainError}
+//           </div>
+//         )}
+
+//         {/* Login Form */}
+//         <form onSubmit={handleLogin}>
+//           {/* Step 1: Connect Wallet */}
+//           {!extensionEnabled && (
+//             <div className="form-section">
+//               <button
+//                 type="button"
+//                 onClick={handleConnectWallet}
+//                 className="btn-primary"
+//                 disabled={!isConnected || isConnecting}
+//               >
+//                 {!isConnected 
+//                   ? 'Waiting for blockchain connection...' 
+//                   : '🔌 Connect Polkadot Wallet'}
+//               </button>
+//               <p className="help-text">
+//                 Connect your Polkadot.js wallet to continue
+//               </p>
+//             </div>
+//           )}
+
+//           {/* Step 2: Select Account */}
+//           {extensionEnabled && accounts.length > 0 && (
+//             <div className="form-group">
+//               <label htmlFor="accountSelect">
+//                 Select Your Account
+//                 <span className="required">*</span>
+//               </label>
+//               <select
+//                 id="accountSelect"
+//                 value={selectedAccountAddress}
+//                 onChange={handleAccountChange}
+//                 required
+//                 disabled={isLoadingOrg}
+//                 className="form-control"
+//               >
+//                 <option value="">-- Select an account --</option>
+//                 {accounts.map((account) => (
+//                   <option key={account.address} value={account.address}>
+//                     {account.meta.name || 'Unnamed Account'} ({account.address.slice(0, 6)}...{account.address.slice(-4)})
+//                   </option>
+//                 ))}
+//               </select>
+//               <p className="help-text">
+//                 {accounts.length} account{accounts.length !== 1 ? 's' : ''} found in your wallet
+//               </p>
+//             </div>
+//           )}
+
+//           {/* Step 3: Show Organization Info */}
+//           {selectedAccount && (
+//             <div className="form-group">
+//               <label>Organization Information</label>
+//               {isLoadingOrg ? (
+//                 <div className="loading-org">
+//                   <div className="spinner"></div>
+//                   <span>Loading organization data...</span>
+//                 </div>
+//               ) : organization ? (
+//                 <div className="org-info-card">
+//                   <div className="org-info-header">
+//                     <div className="org-icon">
+//                       {organization.orgType === OrganizationType.Manufacturer && '🏭'}
+//                       {organization.orgType === OrganizationType.Distributor && '🚚'}
+//                       {organization.orgType === OrganizationType.Pharmacy && '💊'}
+//                       {organization.orgType === OrganizationType.Regulator && '🏛️'}
+//                     </div>
+//                     <div className="org-details">
+//                       <h3>{organization.name}</h3>
+//                       <p className="org-type">{getOrgTypeLabel(organization.orgType)}</p>
+//                     </div>
+//                   </div>
+//                   <div className="org-meta">
+//                     <div className="org-meta-item">
+//                       <span className="label">Org ID:</span>
+//                       <span className="value">#{organization.orgId}</span>
+//                     </div>
+//                     <div className="org-meta-item">
+//                       <span className="label">Status:</span>
+//                       <span 
+//                         className="value status-badge"
+//                         style={{ 
+//                           color: getStatusColor(organization.status),
+//                           fontWeight: 'bold'
+//                         }}
+//                       >
+//                         ● {organization.status}
+//                       </span>
+//                     </div>
+//                   </div>
+//                 </div>
+//               ) : (
+//                 <div className="no-org-card">
+//                   <div className="no-org-icon">⚠️</div>
+//                   <h4>No Organization Found</h4>
+//                   <p>This account is not registered with any organization.</p>
+//                   <p className="help-text">
+//                     Please contact your system administrator to register your organization.
+//                   </p>
+//                 </div>
+//               )}
+//             </div>
+//           )}
+
+//           {/* Step 4: Login Button */}
+//           {selectedAccount && organization && (
+//             <button
+//               type="submit"
+//               className="btn-primary"
+//               disabled={isLoadingOrg || organization.status !== 'Active'}
+//             >
+//               {organization.status !== 'Active' 
+//                 ? '❌ Organization Suspended' 
+//                 : '✅ Login to Dashboard'}
+//             </button>
+//           )}
+//         </form>
+
+//         {/* Help Section */}
+//         {extensionEnabled && accounts.length === 0 && (
+//           <div className="help-section">
+//             <h4>No Accounts Found</h4>
+//             <p>You need to create or import an account in Polkadot.js extension.</p>
+//             <ol>
+//               <li>Click the Polkadot.js extension icon in your browser</li>
+//               <li>Click the "+" button to create a new account</li>
+//               <li>Follow the setup instructions</li>
+//               <li>Refresh this page</li>
+//             </ol>
+//           </div>
+//         )}
+
+//         {/* Footer */}
+//         <div className="login-footer">
+//           <p>Need help? <a href="/docs">View Documentation</a></p>
+//         </div>
+//       </div>
+//     </div>
+//   );
+// };
+
+// export default Login;
