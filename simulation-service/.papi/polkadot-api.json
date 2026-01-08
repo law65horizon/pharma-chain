@@ -5,8 +5,8 @@
     "phamachain": {
       "wsUrl": "ws://127.0.0.1:9944",
       "metadata": ".papi\\metadata\\phamachain.scale",
-      "genesis": "0xf77595b27d719b2e2e9fb885200eedeb617a3396221e90063107300f921b0444",
-      "codeHash": "0x17616a168922002ee58e10e698d207a40b6b38d8f37b649e3874bd6124287bd6"
+      "genesis": "0x422b926334f4d0f7d02069efb255d4ee8e1b4d2adf1262fb95306b9021abde04",
+      "codeHash": "0x906a8ba8751854e0f0ac24ac010c22c13f7a855834de3aa97fee675c44590b29"
     }
   }
 }

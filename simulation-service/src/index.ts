@@ -27,9 +27,6 @@ import { HexString } from '@polkadot/util/types';
 import { computeMerkleRoot } from './merkle'
 import { Db, MongoClient, ServerApiVersion } from 'mongodb';
 import Aedes from 'aedes';
-import e from 'express';
-import { error } from 'console';
-
 // ============================================
 // TYPES & INTERFACES
 // ============================================
@@ -69,11 +66,9 @@ interface DeviceSignature {
 }
 
 interface GatewayConfig {
-  devicePair: KeyringPair,
   accountSeed: string;
   batchIntervalMs: number;
   location: string;
-  deviceSignature?: string
 }
 
 // ============================================
@@ -82,70 +77,12 @@ interface GatewayConfig {
 
 class CryptoUtils {
   /**
-   * Generate a device signature using gateway's private key
-   * Signs: publicKey + deviceId
+   * Generate an ed25519 keypair for devices
    */
-  static generateDeviceSignature(
-    deviceId: string,
-    devicePair: KeyringPair
-  ): HexString {
-    // const deviceIdBytes = new Uint8Array(32);
-    // deviceIdBytes.set(stringToU8a(deviceId));
-
-    const deviceIdBytes = stringToU8a(deviceId)
-
-    const lengthCompact = [deviceIdBytes.length];
-    if (deviceIdBytes.length >= 64) throw new Error("Device Id too long")
-    
-    const payload = new Uint8Array([...deviceIdBytes, ...devicePair.publicKey])
-
-    const signature = devicePair.sign(payload)
-
-    return u8aToHex(signature)
-    // const sign = crypto.createSign('SHA256');
-    // sign.update(dataToSign);
-    // sign.end();
-    
-    // const signature = sign.sign(privateKey, 'hex');
-    // return signature;
-  }
-
-  /**
-   * Verify a device signature (for testing)
-   */
-  static verifyDeviceSignature(
-    publicKey: string,
-    deviceId: string,
-    signature: string,
-    pubKey: string
-  ): boolean {
-    const dataToVerify = `${publicKey}${deviceId}`;
-    const verify = crypto.createVerify('SHA256');
-    verify.update(dataToVerify);
-    verify.end();
-    
-    return verify.verify(pubKey, signature, 'hex');
-  }
-
-  /**
-   * Generate RSA key pair for gateway
-   */
-  static generateGatewayKeyPair(): KeyringPair {
-  // static generateGatewayKeyPair(): { publicKey: string; privateKey: string } {
-    // const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-    //   modulusLength: 2048,
-    //   publicKeyEncoding: {
-    //     type: 'spki',
-    //     format: 'pem',
-    //   },
-    //   privateKeyEncoding: {
-    //     type: 'pkcs8',
-    //     format: 'pem',
-    //   },
-    // });
+  static generateDeviceKeyPair(): KeyringPair {
     const keyring = new Keyring({type: 'ed25519'});
-
-    return keyring.addFromUri('//Alice');
+    const seed = crypto.randomBytes(32);
+    return keyring.addFromSeed(seed);
   }
 
   /**
@@ -294,6 +231,7 @@ class SensorSimulator {
 class Gateway {
   private config: GatewayConfig;
   private sensors: Map<string, SensorSimulator> = new Map();
+  private deviceKeypairs: Map<string, KeyringPair> = new Map();
   private client: PolkadotClient | null = null;
   private account: any | null = null;
   private batchInterval: NodeJS.Timeout | null = null;
@@ -313,7 +251,8 @@ class Gateway {
   async initialize(wsUrl: string = 'ws://127.0.0.1:9944'): Promise<void> {
     try {
       console.log('[Gateway] Initializing...');
-      const uri = "mongodb+srv://michaelnana656_db_user:ypW7cGsiiFigBMPe@cluster0.7nzzbma.mongodb.net/?appName=Cluster0";
+      const uri = "mongodb+srv://michaelnana656_db_user:jv0xgwFAFVgB3z6o@cluster0.7nzzbma.mongodb.net/?appName=Cluster0";
+      // const uri = process.env.MONGO_URI || "mongodb://localhost:27017/coldchain"; // Use env in prod, removed hard-coded creds
 
       this.mongodbClient = new MongoClient(uri, {
         serverApi: {
@@ -323,7 +262,7 @@ class Gateway {
         }
       })
       await this.mongodbClient.connect();
-      this.db =  await this.mongodbClient.db("coldchain")
+      this.db = this.mongodbClient.db("coldchain")
       console.log("Pinged your deployment. You successfully connected to MongoDB!");
       // Create WebSocket provider
       this.wsProvider = getWsProvider(wsUrl);
@@ -364,24 +303,19 @@ class Gateway {
       console.warn(`[Gateway] Sensor ${config.deviceId} already registered`);
       return;
     }
-    const deviceSignature = CryptoUtils.generateDeviceSignature(
-      config.deviceId,
-      this.config.devicePair,
-    );
-    this.config.deviceSignature = deviceSignature
 
-    console.log({deviceSignature})
+    const devicePair = CryptoUtils.generateDeviceKeyPair();
+    const public_key = devicePair.publicKey;
+    const device_id_bytes = stringToU8a(config.deviceId);
+    const id_len = new Uint8Array([device_id_bytes.length]);
+    const payload = new Uint8Array([...id_len, ...device_id_bytes, ...public_key]);
+    const signature = devicePair.sign(payload);
+
     const tx = this.api?.tx.IotMonitoring.register_device({
-      device_id: Binary.fromBytes(stringToU8a(config.deviceId)),
-      public_key: Binary.fromBytes(this.config.devicePair.publicKey),
-      device_signature: Binary.fromHex(deviceSignature),
+      device_id: Binary.fromBytes(device_id_bytes),
+      public_key: Binary.fromBytes(public_key),
+      device_signature: Binary.fromBytes(signature),
     })
-
-    // const tx = this.api?.tx.IotMonitoring.register_device({
-    //   device_id: Binary.fromHex("0x6465766963652d303031"),
-    //   public_key: Binary.fromHex("0x1e8365906800eb2e64597389ed5ac11aab21f0dc10f17add25e4254c2328cb46"),
-    //   device_signature: Binary.fromHex("0x9a9cb0881b76b3362b1fc29f3417d42faf5aa098a40d69679883fce092d46d3b5e141a606bb65941cd3596a648fd0221fc57101e57cb3fa9ac10cd13c33c3a03")
-    // })
 
     const signer = getPolkadotSigner(this.account.publicKey, 'Sr25519', this.account.sign)
 
@@ -399,6 +333,7 @@ class Gateway {
 
           // ✅ SUCCESS
           if (event.ok) {
+            this.deviceKeypairs.set(config.deviceId, devicePair);
             this.attachSensor(config);
             return resolve();
           }
@@ -411,6 +346,7 @@ class Gateway {
             err?.value?.value?.type === "DeviceAlreadyRegistered";
 
           if (isAlreadyRegistered) {
+            this.deviceKeypairs.set(config.deviceId, devicePair);
             this.attachSensor(config);
             return resolve();
           }
@@ -535,91 +471,63 @@ class Gateway {
 
     console.log(`[Gateway] Sending ${allReadings.length} readings to blockchain...`);
 
-    // Group readings by batch
-    const readingsByBatch = new Map<number, SensorReading[]>();
+    // Group readings by batch then by device
+    const readingsByBatchAndDevice = new Map<number, Map<string, SensorReading[]>>();
+
     for (const reading of allReadings) {
-      if (!readingsByBatch.has(reading.batchId)) {
-        readingsByBatch.set(reading.batchId, []);
+      let batchMap = readingsByBatchAndDevice.get(reading.batchId);
+      if (!batchMap) {
+        batchMap = new Map();
+        readingsByBatchAndDevice.set(reading.batchId, batchMap);
       }
-      readingsByBatch.get(reading.batchId)!.push(reading);
+      let deviceReadings = batchMap.get(reading.deviceId);
+      if (!deviceReadings) {
+        deviceReadings = [];
+        batchMap.set(reading.deviceId, deviceReadings);
+      }
+      deviceReadings.push(reading);
     }
 
-    // Send each batch
-    for (const [batchId, readings] of readingsByBatch) {
-      await this.sendBatchToBlockchain(batchId, readings);
+    // Send each device-batch
+    for (const [batchId, deviceMap] of readingsByBatchAndDevice) {
+      for (const [deviceId, readings] of deviceMap) {
+        if (readings.length > 0) {
+          await this.sendDeviceBatchToBlockchain(batchId, deviceId, readings);
+        }
+      }
     }
   }
 
   /**
-   * Send a batch of readings to blockchain with device signature
+   * Send a batch of readings for a specific device and batch to blockchain
    */
-  // private async sendBatchToBlockchain(
-  //   batchId: number,
-  //   readings: SensorReading[]
-  // ): Promise<void> {
-  //   if (!this.client || !this.account) {
-  //     throw new Error('Gateway not initialized');
-  //   }
-
-  //   // For each reading, generate device signature and send
-  //   for (const reading of readings) {
-  //     let attempts = 0;
-  //     const maxAttempts = 3;
-  //     try {
-  //       // Generate device signature
-  //       const deviceSignature = CryptoUtils.generateDeviceSignature(
-  //         this.config.publicKey,
-  //         reading.deviceId,
-  //         this.config.privateKey
-  //       );
-
-  //       const signature: DeviceSignature = {
-  //         publicKey: this.config.publicKey,
-  //         deviceId: reading.deviceId,
-  //         signature: deviceSignature,
-  //       };
-
-  //       console.log(`[Gateway] Device signature for ${reading.deviceId}:`, {
-  //         publicKey: signature.publicKey.substring(0, 50) + '...',
-  //         deviceId: signature.deviceId,
-  //         signature: signature.signature.substring(0, 50) + '...',
-  //       });
-
-  //       // Send reading to blockchain
-  //       await this.submitReading(reading);
-
-  //       // Small delay between readings
-  //       await new Promise(resolve => setTimeout(resolve, 1000));
-  //     } catch (error) {
-  //       console.error(`[Gateway] Error sending reading for batch ${batchId}:`, error);
-  //     }
-  //   }
-  // }
-  private async sendBatchToBlockchain(
+  private async sendDeviceBatchToBlockchain(
     batchId: number,
+    deviceId: string,
     readings: SensorReading[]
   ): Promise<void> {
-    if (!this.client || !this.account || !this.config.deviceSignature) {
-      throw new Error('Gateway not initialized');
+    if (!this.client || !this.account || !this.deviceKeypairs.has(deviceId)) {
+      console.log(this.client, this.account, this.deviceKeypairs, deviceId)
+      throw new Error('Gateway not initialized or device key missing');
     }
 
     let attempts = 0;
-    const maxAttempts = 3;
+    const maxAttempts = 1;
 
     while (attempts < maxAttempts) {
       try {
         // Submit
-        await this.submitReadings(batchId, readings);
+        await this.submitReadings(batchId, deviceId, readings);
 
         // console.log(`[Gateway] Reading recorded: Batch ${reading.batchId}, ${reading.temperature.toFixed(1)}°C`);
         break; // success → exit retry loop
 
       } catch (error: any) {
         attempts++;
-        console.error(`[Gateway] Attempt ${attempts} failed for reading:`, error.message || error);
+        console.error(`[Gateway] Attempt ${attempts} failed for device ${deviceId} batch ${batchId}:`, error.message || error);
 
         if (attempts >= maxAttempts) {
-          console.error(`[Gateway] Failed to send reading after ${maxAttempts} attempts`);
+          console.error(`[Gateway] Failed to send after ${maxAttempts} attempts`);
         } else {
           // Wait longer on retry
           await new Promise(resolve => setTimeout(resolve, 3000 + attempts * 2000));
@@ -627,38 +535,79 @@ class Gateway {
       }
     }
 
-    // Always wait between readings, even on success
+    // Always wait between submissions
     await new Promise(resolve => setTimeout(resolve, 2000));
   }
 
   /**
-   * Submit a single reading to the blockchain using PAPI
+   * Submit readings to the blockchain using PAPI
    */
-  private async submitReadings(batchId: number, readings: SensorReading[]): Promise<void> {
+  private async submitReadings(batchId: number, deviceId: string, readings: SensorReading[]): Promise<void> {
     if (!this.client || !this.account || !this.api || !this.db) {
       throw new Error('Gateway not initialized');
     }
 
-    // try {
-    const deviceIdBytes: Binary = Binary.fromText(readings[0].deviceId)
+    readings.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+
+    const device_id_bytes = stringToU8a(deviceId);
     const merkleRootHex = computeMerkleRoot(readings);
-    const merkleRoot: Binary = Binary.fromHex(merkleRootHex); // 32 bytes
+    const merkle_root = Binary.fromHex(merkleRootHex); // 32 bytes
+    const from_ts = BigInt(Math.floor(readings[0].timestamp.getTime() / 1000));
+    const to_ts = BigInt(Math.floor(readings[readings.length - 1].timestamp.getTime() / 1000));
+    const compliance_flag = !readings.some(reading => reading.breached) ? Enum("Ok") : Enum("TempBreach");
+    const storage_uri = Binary.fromText(`sim_${batchId}_${deviceId}`); // Placeholder, in prod use IPFS CID or similar
+
+    // Compute payload matching pallet
+    let payload = new Uint8Array();
+
+    const batch_bytes = new Uint8Array(8);
+    new DataView(batch_bytes.buffer).setBigUint64(0, BigInt(batchId), true);
+    payload = Uint8Array.from([...payload, ...batch_bytes]);
+
+    payload = Uint8Array.from([...payload, ...device_id_bytes]);
+
+    // let flag_byte = 0; // Ok
+    // if (compliance_flag.type === 'TempBreach') flag_byte = 1;
+    // Add other flags as needed
+    // this.client.reg
+    const flag_encoded = compliance_flag.type === "Ok" ? 0 : 1
+    payload = Uint8Array.from([...payload, flag_encoded]);
+
+    const merkle_bytes = merkle_root.asBytes();
+    payload = Uint8Array.from([...payload, ...merkle_bytes]);
+
+    const from_bytes = new Uint8Array(8);
+    new DataView(from_bytes.buffer).setBigUint64(0, from_ts, true);
+    payload = Uint8Array.from([...payload, ...from_bytes]);
+
+    const to_bytes = new Uint8Array(8);
+    new DataView(to_bytes.buffer).setBigUint64(0, to_ts, true);
+    payload = Uint8Array.from([...payload, ...to_bytes]);
+
+    const uri_bytes = storage_uri.asBytes();
+    const uri_len = new Uint8Array(4);
+    new DataView(uri_len.buffer).setUint32(0, uri_bytes.length, true);
+    payload = Uint8Array.from([...payload, ...uri_len, ...uri_bytes]);
+
+    // Sign with device key
+    const device_pair = this.deviceKeypairs.get(deviceId)!;
+    const sig = device_pair.sign(payload);
 
     const tx = this.api.tx.IotMonitoring.submit_anchor({
       batch_id: BigInt(batchId),
-      device_id: deviceIdBytes,
-      compliance_flag: !readings.some(reading => reading.breached) ? Enum("Ok") : Enum("TempBreach"),
-      merkle_root: merkleRoot,
-      from_ts: BigInt(readings[0].timestamp.getTime()),
-      to_ts: BigInt(readings[readings.length-1].timestamp.getTime()),
-      storage_uri: deviceIdBytes
+      device_id: Binary.fromBytes(device_id_bytes),
+      compliance_flag,
+      merkle_root,
+      from_ts,
+      to_ts,
+      storage_uri: storage_uri,
+      device_signature: Binary.fromBytes(sig)
     });
 
-    // Sign and submit
+    // Sign and submit (gateway signs the tx)
     const signer = getPolkadotSigner(
       this.account.publicKey,
       'Sr25519',
-      // async (input) => this.account!.sign(input)
       this.account.sign
     );
     return new Promise<void>((resolve, reject) => {
@@ -675,7 +624,7 @@ class Gateway {
 
           if (event.ok) {
             console.log(
-              `[Gateway] ✓ Reading recorded: Batch ${batchId}`
+              `[Gateway] ✓ Anchor submitted: Batch ${batchId}, Device ${deviceId}`
             );
             const send = await this.db?.collection('temperature-readings').insertMany(readings)
             console.log(send?.acknowledged)
@@ -770,18 +719,10 @@ class SimulationService {
     console.log('IoT SIMULATION SERVICE (PAPI)');
     console.log('='.repeat(60));
 
-    // Generate gateway keys
-    const devicePair = CryptoUtils.generateGatewayKeyPair();
-
-    // console.log('\n[Service] Gateway RSA keys generated');
-    // console.log('[Service] Public Key:', publicKey.substring(0, 100) + '...');
-
     // Create gateway
     const gatewayConfig: GatewayConfig = {
-      devicePair, 
       accountSeed,
-      batchIntervalMs: 40 * 1000, // 15 minutes
-      // batchIntervalMs: 15 * 60 * 1000, // 15 minutes
+      batchIntervalMs: 40 * 1000, // 40s for sim, 15 * 60 * 1000 in prod
       location: 'Gateway-Warehouse-A',
     };
 
@@ -811,16 +752,11 @@ class SimulationService {
       normalTempMin: tempMin,
       normalTempMax: tempMax,
       breachProbability,
-      readingIntervalMs: 10 * 1000, // 5 minutes
-      // readingIntervalMs: 1 * 60 * 1000, // 5 minutes
+      readingIntervalMs: 10 * 1000, // 10s for sim
     };
 
-    // try {
-      await this.gateway.registerSensor(config);
-      this.gateway.startSensor(deviceId);
-    // } catch (error) {
-      
-    // }
+    await this.gateway.registerSensor(config);
+    this.gateway.startSensor(deviceId);
   }
 
   /**
@@ -890,19 +826,20 @@ async function main() {
     try {
       console.log('\n[Main] Adding sensors for demo...\n');
   
-      // Scenario 1: Normal batch
-      await service.addSensor('sensor-001', 0, 2, 8, 8);
+      // Scenario 1: Normal batch with two devices
+      await service.addSensor('sensor-008', 0, 2, 8, 8);
+      // await service.addSensor('sensor-004', 1, 2, 8, 5); // Same batch, different device
       // Scenario 2: Problematic batch
-      await service.addSensor('sensor-003', 2, 2, 8, 20);
+      // await service.addSensor('sensor-003', 2, 2, 8, 20);
   
       // // Scenario 3: Another normal batch
-      await service.addSensor('sensor-002', 3, 2, 8, 3);
+      // await service.addSensor('sensor-002', 3, 2, 8, 3);
       console.log('\n[Main] Sensors started. Monitoring batches...');
-      console.log('[Main] Readings will be sent to blockchain every 15 minutes');
+      console.log('[Main] Readings will be sent to blockchain every 40s');
       console.log('[Main] Press Ctrl+C to stop\n');
     } catch (error: any) {
       if (error.value.type === 'IotMonitoring') {
-        console.log("Inner catch logged the error:", error.message)
+        console.log("Inner catch logged the error:", error)
       } else throw error
     }
 
@@ -952,6 +889,20 @@ if (require.main === module) {
   main();
 }
 
+// const aedes = new Aedes({
+//   authenticate: (client, username, password, callback) => {
+//     // Simple auth - use env or config in prod
+//     if (username === 'user' && password?.toString() === 'pass') {
+//       callback(null, true);
+//     } else {
+//       callback(new Error('Authentication failed'), false);
+//     }
+//   },
+//   authorizeSubscribe: (client, subscribe, callback) => {
+//     callback(null,)
+//   }
+// })
+
 const aedes = new Aedes({
   authenticate: (client, username, password, callback) => {
     callback(null, true)
@@ -962,6 +913,8 @@ const aedes = new Aedes({
 })
 
 let wss: WebSocketServer | null = null;
+
+const clientSubscriptions = new Map<any, Set<string>>();
 
 function startWebSocketServer(port: number = 3001) {
   if (wss) {
@@ -974,26 +927,21 @@ function startWebSocketServer(port: number = 3001) {
 
   wss.on('connection', (ws) => {
     console.log('[MQTT-WS] Client connected');
-    const mqttWsClient = aedes.publish
-
-    // ws.on('message', (data) => {
-    //   try {
-    //     const msg = JSON.parse(data.toString());
-    //     if (msg.type === 'subscribe' && msg.batchId !== undefined) {
-    //       ws.send(JSON.stringify({ type: 'subscribed', batchId: msg.batchId }));
-    //       console.log(`[WebSocket] Client subscribed to batch ${msg.batchId}`);
-    //     }
-    //   } catch (e) {
-    //     console.error('[WebSocket] Invalid message:', e);
-    //   }
-    // });
+    // const mqttWsClient = aedes.publish
+    clientSubscriptions.set(ws, new Set<string>());
 
     ws.on('message', (data) => {
       try {
         const msg = JSON.parse(data.toString());
-        if (msg.command === 'subscribe' && msg.topic) {
+        const subscriptions = clientSubscriptions.get(ws)
+        if (msg.command === 'subscribe' && msg.topic && subscriptions) {
+          subscriptions.add(msg.topic)
           ws.send(JSON.stringify({ status: 'subscribed', topic: msg.topic }));
           console.log(`[WebSocket] Client subscribed to batch ${msg.batchId}`);
+        } else if (msg.command === 'unsubscribe' && msg.topic && subscriptions) {
+          subscriptions.delete(msg.topic)
+          ws.send(JSON.stringify({status: "unsubscribe", topic: msg.topic}))
+          console.log(`[WebSocket] Client unsubscribed from ${msg.topic}`);
         }
       } catch (e) {
         console.error('[WebSocket] Invalid message:', e);
@@ -1007,7 +955,8 @@ function startWebSocketServer(port: number = 3001) {
     aedes.on('publish', (packet, client) => {
       if(packet.topic.startsWith('coldchain/batch/')) {
         wss?.clients.forEach((clientWs) => {
-          if(clientWs.readyState === clientWs.OPEN) {
+          const subscriptions = clientSubscriptions.get(clientWs)
+          if(clientWs.readyState === clientWs.OPEN && subscriptions?.has(packet.topic)) {
             clientWs.send(JSON.stringify({
               topic: packet.topic,
               payload: packet.payload.toString()
