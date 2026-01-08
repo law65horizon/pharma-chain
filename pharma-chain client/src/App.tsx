@@ -97,12 +97,13 @@ const ProtectedRoute: React.FC<{
   }
 
   // Redirect to login if not authenticated
-  if (!selectedAccount || !organization) {
-    return <Navigate to="/login" replace />;
-  }
+  // if ((!selectedAccount || !organization)) {
+  //   console.warn(selectedAccount, organization, isLoadingOrg)
+  //   return <Navigate to="/login" replace />;
+  // }
 
   // Check if organization is active
-  if (organization.status !== 'Active') {
+  if (organization?.status !== 'Active') {
     return (
       <div style={{
         display: 'flex',
@@ -189,7 +190,7 @@ const ProtectedRoute: React.FC<{
     );
   }
 
-  return <>{children}</>;
+  if (selectedAccount && organization) return <>{children}</>;
 };
 
 const AppContent: React.FC = () => {
@@ -330,13 +331,12 @@ const AppContent: React.FC = () => {
           } 
         />
 
-
         <Route 
-          path="manufacturer/monitor/:batchId" 
+          path="coldchain/batch/:batchId" 
           element={
-            // <ProtectedRoute allowedRoles={[OrganizationType.Pharmacy, OrganizationType.Distributor, OrganizationType.Manufacturer, OrganizationType.Regulator]}>
+            <ProtectedRoute allowedRoles={[OrganizationType.Pharmacy, OrganizationType.Distributor, OrganizationType.Manufacturer, OrganizationType.Regulator]}>
               <ColdChainMonitor />
-            // </ProtectedRoute>
+            </ProtectedRoute>
           } 
         />
 

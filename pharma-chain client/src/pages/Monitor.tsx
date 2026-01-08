@@ -126,12 +126,13 @@ const useWebSocketConnection = (batchId: number) => {
         // addAlert('Connected to live sensor data', 'warning'); // Optional: clear previous disconnect alert
 
         // Subscribe to batch 0 (or make dynamic later)
-        ws.send(JSON.stringify({ command: 'subscribe', batchId: `coldchain/batch/${0}` }));
+        ws.send(JSON.stringify({ command: 'subscribe', topic: `coldchain/batch/${batchId}` }));
       };
 
       ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
+        console.log({data: data.topic}, batchId, JSON.parse(data.payload))
         
         // Only process messages from our subscribed topic
         if (data.topic === `coldchain/batch/${batchId}`) {
@@ -493,7 +494,7 @@ const ColdChainMonitor: React.FC = () => {
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4 }}>
         <Typography variant="h4" sx={{ fontWeight: 600 }}>
           Cold Chain Monitor
-          <Chip label="Batch #0" color="primary" sx={{ ml: 2 }} />
+          <Chip label={`Batch ${batchId}`} color="primary" sx={{ ml: 2 }} />
         </Typography>
         <ConnectionStatus />
       </Box>
