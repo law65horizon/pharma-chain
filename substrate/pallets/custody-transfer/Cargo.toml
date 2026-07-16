@@ -1,5 +1,5 @@
 [package]
-name = "custody-transfer"
+name = "pallet-custody-transfer"
 version = "0.1.0"
 license.workspace = true
 authors.workspace = true
@@ -16,6 +16,7 @@ scale-info = { features = ["derive"], workspace = true }
 serde = { version = "1.0", optional = true, default-features = false, features = ["derive"] }
 pallet-permissions = { path = "../permissions", default-features = false }
 pallet-pharma-product = { path = "../pharma-product", default-features = false }
+
 
 
 [dev-dependencies]

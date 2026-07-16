@@ -32,7 +32,7 @@ use frame_support::{
 		IdentityFee, Weight,
 	},
 };
-use frame_system::limits::{BlockLength, BlockWeights};
+use frame_system::{EnsureRoot, limits::{BlockLength, BlockWeights}};
 use pallet_transaction_payment::{ConstFeeMultiplier, FungibleAdapter, Multiplier};
 use sp_consensus_aura::sr25519::AuthorityId as AuraId;
 use sp_runtime::{traits::One, Perbill};
@@ -163,19 +163,28 @@ impl pallet_template::Config for Runtime {
 	type WeightInfo = pallet_template::weights::SubstrateWeight<Runtime>;
 }
 
-impl custody_transfer::Config for Runtime {
+impl pallet_custody_transfer::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
+	
 }
 
 impl pallet_permissions::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
+	type AdminOrigin = EnsureRoot<AccountId>;
+	type RegulatorOrigin = EnsureRoot<AccountId>;
 }
 
 impl pallet_pharma_product::Config for Runtime {
+	type RuntimeEvent = RuntimeEvent;
+	type UnixTime = pallet_timestamp::Pallet<Runtime>;
+}
+
+impl pallet_recall::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 }
 
 impl pallet_iot_monitoring::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type UnixTime = pallet_timestamp::Pallet<Runtime>;
+	type AdminOrigin = EnsureRoot<AccountId>;
 }

@@ -32,7 +32,14 @@ pub mod pallet {
         pub transfer_id: u64,
         pub batch_id: u64,
         pub from_org_id: u64,
+        /// The specific account that called initiate_transfer. Stored for audit
+        /// purposes — from_org_id tells you which org, this tells you which
+        /// individual account within that org triggered the transfer.
+        pub from_account_id: T::AccountId,
         pub to_org_id: u64,
+        /// The specific account that called accept_transfer. None until accepted.
+        /// Paired with accepted_at to give a complete acceptance audit record.
+        pub accepted_by_account_id: Option<T::AccountId>,
         pub initiated_at: BlockNumberFor<T>,
         pub accepted_at: Option<BlockNumberFor<T>>,
         pub rejected_at: Option<BlockNumberFor<T>>,
@@ -95,13 +102,18 @@ pub mod pallet {
             transfer_id: u64,
             batch_id: u64,
             from_org_id: u64,
-            to_org_id: u64
+            to_org_id: u64,
+            /// The account that initiated — carried in the event so off-chain
+            /// indexers don't have to fetch the transfer record to get this.
+            initiated_by: T::AccountId,
         },
 
         TransferAccepted {
             transfer_id: u64,
             batch_id: u64,
-            by_org_id: u64
+            by_org_id: u64,
+            /// The account that accepted.
+            accepted_by: T::AccountId,
         },
 
         TransferRejected {
@@ -140,6 +152,9 @@ pub mod pallet {
         CannotTransferToSelf,
         /// Organization not registered
         OrganizationNotFound,
+        /// Transfer direction is not permitted for these organization types
+        /// (e.g. Pharmacy → Manufacturer, or Pharmacy initiating any transfer)
+        InvalidTransferDirection,
     }
     // Dispatchable functions (extrinsics)
     #[pallet::call]
@@ -158,19 +173,30 @@ pub mod pallet {
 
             ensure!(from_org_id != to_org_id, Error::<T>::CannotTransferToSelf);
 
-            let recipient = pallet_permissions::Pallet::<T>::organizations(to_org_id)
-               .ok_or(Error::<T>::RecipientNotFound)?;
+            // Validate supply chain direction before touching any other storage.
+            // Fetch both org types and check against the permitted topology.
+            let from_org = pallet_permissions::Pallet::<T>::organizations(from_org_id)
+                .ok_or(Error::<T>::OrganizationNotFound)?;
+            let to_org_for_direction = pallet_permissions::Pallet::<T>::organizations(to_org_id)
+                .ok_or(Error::<T>::RecipientNotFound)?;
 
             ensure!(
-                recipient.status == pallet_permissions::OrganizationStatus::Active,
+                Self::is_valid_transfer_direction(&from_org.org_type, &to_org_for_direction.org_type),
+                Error::<T>::InvalidTransferDirection
+            );
+
+            // Reuse the org we already fetched — no need to hit storage again.
+            ensure!(
+                to_org_for_direction.status == pallet_permissions::OrganizationStatus::Active,
                 Error::<T>::RecipientSuspended
             );
 
             let batch = pallet_pharma_product::Pallet::<T>::batches(batch_id)
                .ok_or(Error::<T>::BatchNotFound)?;
 
+            // Only allow initiating from Active — InTransit means a transfer is already pending
             ensure!(
-                batch.status == BatchStatus::Active || batch.status == BatchStatus::InTransit,
+                batch.status == BatchStatus::Active,
                 Error::<T>::InvalidBatchStatus
             );
 
@@ -185,6 +211,8 @@ pub mod pallet {
                 batch_id,
                 to_org_id,
                 from_org_id,
+                from_account_id: who.clone(),
+                accepted_by_account_id: None,
                 initiated_at: current_block,
                 accepted_at: None,
                 rejected_at: None,
@@ -206,16 +234,12 @@ pub mod pallet {
                   .map_err(|_| Error::<T>::TooManyTransfers)
             })?;
 
-            let _ = pallet_pharma_product::Pallet::<T>::update_batch_status(
-                frame_system::RawOrigin::Signed(who).into(),
-                batch_id,
-                BatchStatus::InTransit
-            );
+            pallet_pharma_product::Pallet::<T>::mark_in_transit(batch_id, transfer_id)?;
 
             NextTransferId::<T>::put(transfer_id + 1);
 
             // Emit event
-            Self::deposit_event(Event::TransferInitiated { transfer_id, batch_id, from_org_id, to_org_id });
+            Self::deposit_event(Event::TransferInitiated { transfer_id, batch_id, from_org_id, to_org_id, initiated_by: who });
 
             Ok(())
         }
@@ -253,6 +277,7 @@ pub mod pallet {
             // Update transfer
             transfer.status = TransferStatus::Accepted;
             transfer.accepted_at = Some(current_block);
+            transfer.accepted_by_account_id = Some(who.clone());
             Transfers::<T>::insert(transfer_id, transfer.clone());
 
             // Remove from pending transfers
@@ -262,30 +287,19 @@ pub mod pallet {
                 }
             });
 
-            // Update batch custodian (this calls pharma-product pallet)
-            // We need to use root origin here since only root can call update_batch_custodian
-            // In production, pharma-product would expose a different function callable by this pallet
-            let update_result = pallet_pharma_product::Pallet::<T>::update_batch_custodian(
-                frame_system::RawOrigin::Root.into(),
+            // Update batch custodian and reset status to Active atomically
+            pallet_pharma_product::Pallet::<T>::complete_transfer(
                 transfer.batch_id,
                 transfer.to_org_id,
-            );
-
-            // If update fails, we should handle it, but for MVP we'll just ensure it worked
-            ensure!(update_result.is_ok(), Error::<T>::BatchNotFound);
-
-            // Update batch status back to Active
-            let _ = pallet_pharma_product::Pallet::<T>::update_batch_status(
-                frame_system::RawOrigin::Signed(who).into(),
-                transfer.batch_id,
-                BatchStatus::Active,
-            );
+                transfer_id,
+            )?;
 
             // Emit event
             Self::deposit_event(Event::TransferAccepted {
                 transfer_id,
                 batch_id: transfer.batch_id,
                 by_org_id: recipient_org_id,
+                accepted_by: who,
             });
 
             Ok(())
@@ -296,7 +310,6 @@ pub mod pallet {
         pub fn reject_transfer(
             origin: OriginFor<T>,
             transfer_id: u64,
-            custodian: T::AccountId,
             reason: Vec<u8>,
         ) -> DispatchResult {
             let who = ensure_signed(origin)?;
@@ -307,7 +320,6 @@ pub mod pallet {
             let mut transfer = Transfers::<T>::get(transfer_id)
                .ok_or(Error::<T>::TransferNotFound)?;
 
-
             ensure!(transfer.to_org_id == recipient_org_id, Error::<T>::NotRecipient);
 
             ensure!(
@@ -317,14 +329,12 @@ pub mod pallet {
 
             let bounded_reason = BoundedVec::<u8, ConstU32<256>>::try_from(reason)
                .map_err(|_| Error::<T>::ValueTooLong)?;
-            
 
             let current_block = frame_system::Pallet::<T>::block_number();
 
             transfer.status = TransferStatus::Rejected;
             transfer.rejected_at = Some(current_block);
             transfer.rejection_reason = Some(bounded_reason);
-
             Transfers::<T>::insert(transfer_id, transfer.clone());
 
             PendingTransfersFor::<T>::mutate(recipient_org_id, |transfers| {
@@ -333,25 +343,48 @@ pub mod pallet {
                 }
             });
 
-
-            // let _ = pallet_pharma_product::Pallet::<T>::internal_update_batch_status(
-            //     transfer.batch_id,
-            //     transfer.prev_batch_status.clone(),
-            // )?;
-
-            let _ = pallet_pharma_product::Pallet::<T>::update_batch_status(
-                frame_system::RawOrigin::Signed(custodian).into(),
+            pallet_pharma_product::Pallet::<T>::restore_after_rejection(
                 transfer.batch_id,
                 transfer.prev_batch_status.clone(),
+                transfer_id,
             )?;
 
-            Self::deposit_event(Event::TransferRejected { transfer_id, batch_id: transfer.batch_id, by_org_id: recipient_org_id });
+            Self::deposit_event(Event::TransferRejected {
+                transfer_id,
+                batch_id: transfer.batch_id,
+                by_org_id: recipient_org_id,
+            });
 
             Ok(())
         }
     }
 
     impl<T: Config> Pallet<T> {
+        /// Returns true if the supply chain topology permits a transfer from
+        /// `from_type` to `to_type`.
+        ///
+        /// Valid directions:
+        ///   Manufacturer → Manufacturer | Distributor
+        ///   Distributor  → Distributor  | Pharmacy
+        ///   Pharmacy     → (no outgoing transfers — dispense only)
+        ///   Regulator    → (no outgoing transfers — inspects in place)
+        pub fn is_valid_transfer_direction(
+            from: &OrganizationType,
+            to: &OrganizationType,
+        ) -> bool {
+            match from {
+                OrganizationType::Manufacturer => matches!(
+                    to,
+                    OrganizationType::Manufacturer | OrganizationType::Distributor
+                ),
+                OrganizationType::Distributor => matches!(
+                    to,
+                    OrganizationType::Distributor | OrganizationType::Pharmacy
+                ),
+                _ => false,
+            }
+        }
+
         /// Get transfer by ID
         pub fn get_transfer(transfer_id: u64) -> Option<CustodyTransfer<T>> {
             Transfers::<T>::get(transfer_id)

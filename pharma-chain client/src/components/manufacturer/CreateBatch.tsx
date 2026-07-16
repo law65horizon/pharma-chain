@@ -10,22 +10,38 @@ import { CreateBatchFormData, DrugProduct } from '../../types';
 import QRCode from 'qrcode';
 import './CreateBatch.css';
 
+// Helper: date string (YYYY-MM-DD) → Unix timestamp in seconds (u64-safe)
+const dateToUnixSecs = (dateStr: string): number => {
+  return Math.floor(new Date(dateStr).getTime() / 1000);
+};
+
+// Helper: Unix seconds → YYYY-MM-DD string for <input type="date">
+const unixSecsToDateStr = (secs: number): string => {
+  return new Date(secs * 1000).toISOString().split('T')[0];
+};
+
+// One year from now as a default expiration
+const oneYearFromNowSecs = (): number =>
+  Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60;
+
+const nowSecs = (): number => Math.floor(Date.now() / 1000);
+
 const CreateBatch: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { selectedAccount, organization } = useAuth();
   const { currentBlock } = useBlockchain();
 
-  // Get productId from navigation state if coming from RegisterProduct
   const preselectedProductId = location.state?.productId;
 
   const [products, setProducts] = useState<DrugProduct[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
-  
-  const [formData, setFormData] = useState<CreateBatchFormData>({
+
+  // UI state: keep dates as YYYY-MM-DD strings for the date inputs
+  const [formData, setFormData] = useState({
     productId: preselectedProductId || 0,
-    manufacturingDate: currentBlock,
-    expirationDate: currentBlock + 525600, // ~1 year in blocks (6s blocks)
+    manufacturingDate: unixSecsToDateStr(nowSecs()),
+    expirationDate: unixSecsToDateStr(oneYearFromNowSecs()),
     quantity: 0,
     manufacturingFacility: '',
   });
@@ -38,11 +54,9 @@ const CreateBatch: React.FC = () => {
     qrCode: string;
   } | null>(null);
 
-  // Load manufacturer's products
   useEffect(() => {
     const loadProducts = async () => {
       if (!organization) return;
-
       try {
         const productsData = await pharmaProductService.getProductsByManufacturer(organization.orgId);
         setProducts(productsData);
@@ -52,30 +66,42 @@ const CreateBatch: React.FC = () => {
         setLoadingProducts(false);
       }
     };
-
     loadProducts();
   }, [organization]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
-    
+
     if (errors[name]) {
       setErrors(prev => ({ ...prev, [name]: '' }));
     }
 
-    // Convert to number for numeric fields
-    const numericFields = ['productId', 'manufacturingDate', 'expirationDate', 'quantity'];
-    const parsedValue = numericFields.includes(name) ? Number(value) : value;
-
-    setFormData(prev => ({ ...prev, [name]: parsedValue }));
+    // productId and quantity are numeric; dates stay as strings in UI state
+    if (name === 'productId' || name === 'quantity') {
+      setFormData(prev => ({ ...prev, [name]: Number(value) }));
+    } else {
+      setFormData(prev => ({ ...prev, [name]: value }));
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
 
-    // Validate form
-    const validation = validateBatch(formData);
+    // Convert date strings → Unix seconds (u64) for on-chain submission
+    const manufacturingDateUnix = dateToUnixSecs(formData.manufacturingDate);
+    const expirationDateUnix = dateToUnixSecs(formData.expirationDate);
+
+    // Build the payload that matches CreateBatchFormData (u64 timestamps)
+    const submitPayload: CreateBatchFormData = {
+      productId: formData.productId,
+      manufacturingDate: manufacturingDateUnix,
+      expirationDate: expirationDateUnix,
+      quantity: formData.quantity,
+      manufacturingFacility: formData.manufacturingFacility,
+    };
+
+    const validation = validateBatch(submitPayload);
     if (!validation.isValid) {
       setErrors(validation.errors);
       return;
@@ -91,12 +117,11 @@ const CreateBatch: React.FC = () => {
     try {
       const result = await pharmaProductService.createBatch(
         selectedAccount,
-        formData
+        submitPayload
       );
 
       console.log('Batch created successfully:', result);
 
-      // Generate QR code
       const verificationUrl = `${window.location.origin}/verify/${result.batchId}`;
       const qrCodeDataUrl = await QRCode.toDataURL(verificationUrl, {
         width: 300,
@@ -115,13 +140,12 @@ const CreateBatch: React.FC = () => {
       // Reset form
       setFormData({
         productId: 0,
-        manufacturingDate: currentBlock,
-        expirationDate: currentBlock + 525600,
+        manufacturingDate: unixSecsToDateStr(nowSecs()),
+        expirationDate: unixSecsToDateStr(oneYearFromNowSecs()),
         quantity: 0,
         manufacturingFacility: '',
       });
       setErrors({});
-
     } catch (error) {
       console.error('Error creating batch:', error);
       setSubmitError(error instanceof Error ? error.message : 'Failed to create batch');
@@ -132,7 +156,6 @@ const CreateBatch: React.FC = () => {
 
   const downloadQRCode = () => {
     if (!successData) return;
-
     const link = document.createElement('a');
     link.download = `batch-${successData.batchId}-qr.png`;
     link.href = successData.qrCode;
@@ -141,10 +164,8 @@ const CreateBatch: React.FC = () => {
 
   const printQRCode = () => {
     if (!successData) return;
-
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
-
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
@@ -160,18 +181,9 @@ const CreateBatch: React.FC = () => {
               margin: 0;
               font-family: Arial, sans-serif;
             }
-            h1 {
-              margin-bottom: 20px;
-            }
-            img {
-              border: 2px solid #000;
-              padding: 20px;
-            }
-            @media print {
-              body {
-                margin: 0;
-              }
-            }
+            h1 { margin-bottom: 20px; }
+            img { border: 2px solid #000; padding: 20px; }
+            @media print { body { margin: 0; } }
           </style>
         </head>
         <body>
@@ -186,6 +198,15 @@ const CreateBatch: React.FC = () => {
   };
 
   const selectedProduct = products.find(p => p.productId === formData.productId);
+
+  // Compute human-readable day difference for the help text
+  const daysBetween =
+    formData.manufacturingDate && formData.expirationDate
+      ? Math.round(
+          (dateToUnixSecs(formData.expirationDate) - dateToUnixSecs(formData.manufacturingDate)) /
+            86400
+        )
+      : 0;
 
   // Success screen
   if (successData) {
@@ -203,7 +224,7 @@ const CreateBatch: React.FC = () => {
             <p className="success-message">
               Your batch has been recorded on the blockchain and is ready for tracking.
             </p>
-            
+
             <div className="batch-id-display">
               <span className="label">Batch ID</span>
               <span className="batch-id">#{String(successData.batchId).padStart(6, '0')}</span>
@@ -234,19 +255,19 @@ const CreateBatch: React.FC = () => {
             </div>
 
             <div className="success-navigation">
-              <button 
+              <button
                 onClick={() => navigate(`/manufacturer/batch/${successData.batchId}`)}
                 className="btn-primary"
               >
                 View Batch Details
               </button>
-              <button 
+              <button
                 onClick={() => navigate('/manufacturer/dashboard')}
                 className="btn-outline"
               >
                 Back to Dashboard
               </button>
-              <button 
+              <button
                 onClick={() => setSuccessData(null)}
                 className="btn-text"
               >
@@ -294,7 +315,7 @@ const CreateBatch: React.FC = () => {
         <form onSubmit={handleSubmit} className="product-form">
           <div className="form-section">
             <h2 className="section-title">Product Selection</h2>
-            
+
             {loadingProducts ? (
               <div className="loading-state">
                 <div className="spinner"></div>
@@ -307,7 +328,7 @@ const CreateBatch: React.FC = () => {
                 </svg>
                 <h3>No Products Available</h3>
                 <p>You need to register a product before creating batches.</p>
-                <button 
+                <button
                   type="button"
                   onClick={() => navigate('/manufacturer/register-product')}
                   className="btn-primary"
@@ -382,14 +403,14 @@ const CreateBatch: React.FC = () => {
             <>
               <div className="form-section">
                 <h2 className="section-title">Batch Information</h2>
-                
+
                 <div className="form-row">
                   <div className="form-group">
                     <label htmlFor="manufacturingDate">
-                      Manufacturing Block <span className="required">*</span>
+                      Manufacturing Date <span className="required">*</span>
                     </label>
                     <input
-                      type="number"
+                      type="date"
                       id="manufacturingDate"
                       name="manufacturingDate"
                       value={formData.manufacturingDate}
@@ -398,7 +419,7 @@ const CreateBatch: React.FC = () => {
                       disabled={isSubmitting}
                     />
                     <span className="help-text">
-                      Current block: {currentBlock}
+                      Stored on-chain as Unix timestamp: {dateToUnixSecs(formData.manufacturingDate)}
                     </span>
                     {errors.manufacturingDate && (
                       <span className="error-message">{errors.manufacturingDate}</span>
@@ -407,10 +428,10 @@ const CreateBatch: React.FC = () => {
 
                   <div className="form-group">
                     <label htmlFor="expirationDate">
-                      Expiration Block <span className="required">*</span>
+                      Expiration Date <span className="required">*</span>
                     </label>
                     <input
-                      type="number"
+                      type="date"
                       id="expirationDate"
                       name="expirationDate"
                       value={formData.expirationDate}
@@ -419,7 +440,7 @@ const CreateBatch: React.FC = () => {
                       disabled={isSubmitting}
                     />
                     <span className="help-text">
-                      ~{Math.round((formData.expirationDate - formData.manufacturingDate) * 6 / 86400)} days from manufacturing
+                      {daysBetween > 0 ? `${daysBetween} days from manufacturing date` : ''}
                     </span>
                     {errors.expirationDate && (
                       <span className="error-message">{errors.expirationDate}</span>

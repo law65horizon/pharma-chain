@@ -46,10 +46,11 @@ sp-session.workspace = true
 sp-storage.workspace = true
 sp-transaction-pool.workspace = true
 sp-version = { features = ["serde"], workspace = true }
-custody-transfer = { path = "../pallets/custody-transfer", default-features = false }
+pallet-custody-transfer = { path = "../pallets/custody-transfer", default-features = false }
 pallet-permissions = { path = "../pallets/permissions", default-features = false }
 pallet-pharma-product = { path = "../pallets/pharma-product", default-features = false }
 pallet-iot-monitoring = { path = "../pallets/iot-monitoring", default-features = false }
+pallet-recall = { path = "../pallets/recall", default-features = false }
 
 [build-dependencies]
 substrate-wasm-builder = { optional = true, workspace = true, default-features = true }
@@ -91,8 +92,10 @@ std = [
 	"sp-transaction-pool/std",
 	"sp-version/std",
 	"substrate-wasm-builder",
-	"custody-transfer/std",
+	"pallet-custody-transfer/std",
 	"pallet-permissions/std",
+	"pallet-recall/std",
+	"pallet-pharma-product/std",
 	"pallet-iot-monitoring/std",
 ]
 

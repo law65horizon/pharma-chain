@@ -4,6 +4,7 @@
 // Using Polkadot API (PAPI) - Modern, non-deprecated API
 // ============================================
 // import { ChainDispatchError } from "@polkadot-api/descriptors"
+import 'dotenv/config';
 import { WebSocketServer } from 'ws';
 import { createClient, PolkadotClient, Binary, Enum, TypedApi, InvalidTxError, TransactionValidityError, } from 'polkadot-api';
 import { getWsProvider, WsJsonRpcProvider } from 'polkadot-api/ws-provider/web';
@@ -13,6 +14,7 @@ import {
   DEV_PHRASE,
   entropyToMiniSecret,
   mnemonicToEntropy,
+  ss58Address,
 } from "@polkadot-labs/hdkd-helpers"
 // import { Sr25519Account } from 'polkadot-api/signer';
 import { getPolkadotSigner, } from 'polkadot-api/signer';
@@ -27,9 +29,16 @@ import { HexString } from '@polkadot/util/types';
 import { computeMerkleRoot } from './merkle'
 import { Db, MongoClient, ServerApiVersion } from 'mongodb';
 import Aedes from 'aedes';
+import { error } from 'console';
 // ============================================
 // TYPES & INTERFACES
 // ============================================
+
+// 1. Get the type of the 'derive' function
+type DeriveFn = ReturnType<typeof sr25519CreateDerive>;
+
+// 2. Get the return type of 'derive' itself
+type KeyPairType = ReturnType<DeriveFn>;
 
 interface SensorConfig {
   deviceId: string;
@@ -79,21 +88,30 @@ class CryptoUtils {
   /**
    * Generate an ed25519 keypair for devices
    */
-  static generateDeviceKeyPair(): KeyringPair {
+  static generateDeviceKeyPair(deviceId: string): KeyringPair {
+    const secret = process.env.DEVICE_KEY_SECRET
+    if (!secret) throw new Error('Device key secret not set')
+    const seed = blake2AsU8a(stringToU8a(`${secret}:${deviceId}`))
     const keyring = new Keyring({type: 'ed25519'});
-    const seed = crypto.randomBytes(32);
     return keyring.addFromSeed(seed);
   }
 
+  
   /**
-   * Derive Sr25519 account from seed
+   * Derive Sr25519 account from custom mnemonic
    */
-  static async deriveAccount(seed: string): Promise<any> {
-    const entropy = mnemonicToEntropy(DEV_PHRASE)
+  static async deriveAccount(seed: string): Promise<KeyPairType> {
+    const mnemonic = process.env.MNEMONIC
+    // const address = process.env.ACCOUNT_ADDR
+    console.log({mnemonic})
+    if (!mnemonic) {
+      throw error('No account mnemonic')
+    }
+    const entropy = mnemonicToEntropy(mnemonic)
     const miniSecret = entropyToMiniSecret(entropy)
     const derive = sr25519CreateDerive(miniSecret);
-    const keyPair = derive(seed);
-    console.log({keyPair})
+    const keyPair = derive('');
+    // console.log({keyPair: ss58Address(keyPair.publicKey)})
     return keyPair;
   }
 }
@@ -233,7 +251,7 @@ class Gateway {
   private sensors: Map<string, SensorSimulator> = new Map();
   private deviceKeypairs: Map<string, KeyringPair> = new Map();
   private client: PolkadotClient | null = null;
-  private account: any | null = null;
+  private account: KeyPairType | null = null;
   private batchInterval: NodeJS.Timeout | null = null;
   private isConnected: boolean = false;
   private wsProvider: WsJsonRpcProvider | null = null;
@@ -251,8 +269,12 @@ class Gateway {
   async initialize(wsUrl: string = 'ws://127.0.0.1:9944'): Promise<void> {
     try {
       console.log('[Gateway] Initializing...');
-      const uri = "mongodb+srv://michaelnana656_db_user:jv0xgwFAFVgB3z6o@cluster0.7nzzbma.mongodb.net/?appName=Cluster0";
-      // const uri = process.env.MONGO_URI || "mongodb://localhost:27017/coldchain"; // Use env in prod, removed hard-coded creds
+      const uri = process.env.MONGO_CONNECTION_STRING;
+      if (!uri) {
+        throw new Error(
+          '[Gateway] MONGO_CONNECTION_STRING is not set. Configure it in your environment / .env file (never hardcode credentials in source).'
+        );
+      }
 
       this.mongodbClient = new MongoClient(uri, {
         serverApi: {
@@ -278,7 +300,7 @@ class Gateway {
       // Setup account from seed
       this.account = await CryptoUtils.deriveAccount(this.config.accountSeed);
 
-      console.log('[Gateway] Account:', this.account.address);
+      console.log('[Gateway] Account:', !!(this.account));
 
       this.isConnected = true;
 
@@ -304,7 +326,7 @@ class Gateway {
       return;
     }
 
-    const devicePair = CryptoUtils.generateDeviceKeyPair();
+    const devicePair = CryptoUtils.generateDeviceKeyPair(config.deviceId);
     const public_key = devicePair.publicKey;
     const device_id_bytes = stringToU8a(config.deviceId);
     const id_len = new Uint8Array([device_id_bytes.length]);
@@ -317,7 +339,7 @@ class Gateway {
       device_signature: Binary.fromBytes(signature),
     })
 
-    const signer = getPolkadotSigner(this.account.publicKey, 'Sr25519', this.account.sign)
+    const signer = getPolkadotSigner(this.account!.publicKey, 'Sr25519', this.account!.sign)
 
     return new Promise<void>((resolve, reject) => {
       const sub = tx.signSubmitAndWatch(signer).subscribe({
@@ -538,6 +560,25 @@ class Gateway {
     // Always wait between submissions
     await new Promise(resolve => setTimeout(resolve, 2000));
   }
+  private convertReadings(batchId: number, deviceId: string, readings: SensorReading[]): {
+    device_id_bytes: Uint8Array<ArrayBufferLike>,
+    merkleRootHex: string,
+    merkle_root: Binary,
+    from_ts: bigint
+    to_ts: bigint
+    compliance_flag: any,
+    storage_uri: Binary
+  } {
+    const device_id_bytes = stringToU8a(deviceId);
+    const merkleRootHex = computeMerkleRoot(readings);
+    const merkle_root = Binary.fromHex(merkleRootHex); // 32 bytes
+    const from_ts = BigInt(Math.floor(readings[0].timestamp.getTime() / 1000));
+    const to_ts = BigInt(Math.floor(readings[readings.length - 1].timestamp.getTime() / 1000));
+    const compliance_flag = !readings.some(reading => reading.breached) ? Enum("Ok") : Enum("TempBreach");
+    const storage_uri = Binary.fromText(`sim_${batchId}_${deviceId}`); // Placeholder, in prod use IPFS CID or similar
+
+    return {device_id_bytes, merkleRootHex, merkle_root, from_ts, to_ts, compliance_flag, storage_uri}
+  }
 
   /**
    * Submit readings to the blockchain using PAPI
@@ -548,14 +589,7 @@ class Gateway {
     }
 
     readings.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-
-    const device_id_bytes = stringToU8a(deviceId);
-    const merkleRootHex = computeMerkleRoot(readings);
-    const merkle_root = Binary.fromHex(merkleRootHex); // 32 bytes
-    const from_ts = BigInt(Math.floor(readings[0].timestamp.getTime() / 1000));
-    const to_ts = BigInt(Math.floor(readings[readings.length - 1].timestamp.getTime() / 1000));
-    const compliance_flag = !readings.some(reading => reading.breached) ? Enum("Ok") : Enum("TempBreach");
-    const storage_uri = Binary.fromText(`sim_${batchId}_${deviceId}`); // Placeholder, in prod use IPFS CID or similar
+    const {device_id_bytes, merkleRootHex, merkle_root, from_ts, to_ts, compliance_flag, storage_uri } = this.convertReadings(batchId, deviceId, readings)
 
     // Compute payload matching pallet
     let payload = new Uint8Array();
@@ -827,8 +861,7 @@ async function main() {
       console.log('\n[Main] Adding sensors for demo...\n');
   
       // Scenario 1: Normal batch with two devices
-      await service.addSensor('sensor-008', 0, 2, 8, 8);
-      // await service.addSensor('sensor-004', 1, 2, 8, 5); // Same batch, different device
+      await service.addSensor('sensor-0014', 1, 2, 8, 5); // Same batch, different device
       // Scenario 2: Problematic batch
       // await service.addSensor('sensor-003', 2, 2, 8, 20);
   
@@ -889,20 +922,6 @@ if (require.main === module) {
   main();
 }
 
-// const aedes = new Aedes({
-//   authenticate: (client, username, password, callback) => {
-//     // Simple auth - use env or config in prod
-//     if (username === 'user' && password?.toString() === 'pass') {
-//       callback(null, true);
-//     } else {
-//       callback(new Error('Authentication failed'), false);
-//     }
-//   },
-//   authorizeSubscribe: (client, subscribe, callback) => {
-//     callback(null,)
-//   }
-// })
-
 const aedes = new Aedes({
   authenticate: (client, username, password, callback) => {
     callback(null, true)
@@ -916,14 +935,51 @@ let wss: WebSocketServer | null = null;
 
 const clientSubscriptions = new Map<any, Set<string>>();
 
+// Bearer tokens allowed to connect to the live sensor WebSocket feed.
+// Loaded from STREAM_AUTH_TOKENS (comma-separated) - see .env.example.
+// NOTE: this is a shared-secret stand-in appropriate for a demo/MVP. It
+// authenticates "a legitimate frontend client" but does not scope access
+// per-org the way the handoff doc's bearer-token design implies (custodian
+// vs. regulator feeds). Wiring per-org tokens requires an issuing endpoint
+// tied to the org's on-chain identity, which is out of scope for this pass.
+const STREAM_AUTH_TOKENS = new Set(
+  (process.env.STREAM_AUTH_TOKENS || '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+);
+
+if (STREAM_AUTH_TOKENS.size === 0) {
+  console.warn(
+    '[WebSocket] STREAM_AUTH_TOKENS is not set - the live sensor feed will reject all connections. ' +
+    'Set STREAM_AUTH_TOKENS in your .env to allow frontend clients to connect.'
+  );
+}
+
 function startWebSocketServer(port: number = 3001) {
   if (wss) {
     console.log('[WebSocket] Server already running');
     return;
   }
 
-  wss = new WebSocketServer({ port });
-  console.log('[MQTT] WebSocket bridge running on ws://localhost:3001');
+  wss = new WebSocketServer({
+    port,
+    verifyClient: (info, callback) => {
+      try {
+        const url = new URL(info.req.url || '', 'http://localhost');
+        const token = url.searchParams.get('token');
+        if (token && STREAM_AUTH_TOKENS.has(token)) {
+          callback(true);
+        } else {
+          console.warn('[WebSocket] Rejected connection: missing/invalid token');
+          callback(false, 401, 'Unauthorized');
+        }
+      } catch (e) {
+        callback(false, 400, 'Bad Request');
+      }
+    },
+  });
+  console.log('[MQTT] WebSocket bridge running on ws://localhost:3001 (token required)');
 
   wss.on('connection', (ws) => {
     console.log('[MQTT-WS] Client connected');

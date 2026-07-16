@@ -3,6 +3,7 @@ use frame_support::{
     derive_impl,
     traits::{ConstU16, ConstU64}
 };
+use frame_system::EnsureRoot;
 use sp_runtime::{BuildStorage, traits::{BlakeTwo256, IdentityLookup}};
 
 type Block = frame_system::mocking::MockBlock<Test>;
@@ -41,6 +42,8 @@ impl frame_system::Config for Test {
 
 impl pallet_permissions::Config for Test {
     type RuntimeEvent = RuntimeEvent;
+    type AdminOrigin = EnsureRoot<u64>;
+	type RegulatorOrigin = EnsureRoot<u64>;
 }
 
 pub fn new_test_ext() -> sp_io::TestExternalities {

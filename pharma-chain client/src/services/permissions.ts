@@ -88,37 +88,36 @@ class PermissionsService {
             account.address,
             { signer: injector.signer }, // CRITICAL: Pass the signer explicitly
             ({ status, events, dispatchError }) => {
-              if (status.isInBlock) {
-                console.log(`Transaction included in block hash: ${status.asInBlock.toHex()}`);
+              // Resolve as soon as the extrinsic is InBlock - do not make the
+              // user wait for finalization for normal operations (block time is 6s).
+              if (dispatchError) {
+                if (dispatchError.isModule) {
+                  const decoded = api.registry.findMetaError(dispatchError.asModule);
+                  const { docs, name, section } = decoded;
+                  reject(new Error(`${section}.${name}: ${docs.join(' ')}`));
+                } else {
+                  reject(new Error(dispatchError.toString()));
+                }
+                return;
               }
 
-              if (status.isFinalized) {
-                console.log(`Transaction finalized at blockHash ${status.asFinalized.toHex()}`);
-                
-                if (dispatchError) {
-                  if (dispatchError.isModule) {
-                    const decoded = api.registry.findMetaError(dispatchError.asModule);
-                    const { docs, name, section } = decoded;
-                    reject(new Error(`${section}.${name}: ${docs.join(' ')}`));
-                  } else {
-                    reject(new Error(dispatchError.toString()));
-                  }
-                } else {
-                  const orgEvent = events.find(
-                    ({ event }) =>
-                      event.section === 'permissions' &&
-                      event.method === 'OrganizationRegistered'
-                  );
+              if (status.isInBlock) {
+                console.log(`Transaction included in block hash: ${status.asInBlock.toHex()}`);
 
-                  if (orgEvent) {
-                    const [orgId]: any = orgEvent.event.data;
-                    resolve({
-                      blockHash: status.asFinalized.toHex(),
-                      orgId: orgId.toNumber(),
-                    });
-                  } else {
-                    resolve({ blockHash: status.asFinalized.toHex() });
-                  }
+                const orgEvent = events.find(
+                  ({ event }) =>
+                    event.section === 'permissions' &&
+                    event.method === 'OrganizationRegistered'
+                );
+
+                if (orgEvent) {
+                  const [orgId]: any = orgEvent.event.data;
+                  resolve({
+                    blockHash: status.asInBlock.toHex(),
+                    orgId: orgId.toNumber(),
+                  });
+                } else {
+                  resolve({ blockHash: status.asInBlock.toHex() });
                 }
               }
             }

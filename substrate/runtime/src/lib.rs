@@ -227,7 +227,7 @@ mod runtime {
 	pub type Template = pallet_template;
 
 	#[runtime::pallet_index(8)]
-	pub type CustodyTransfer = custody_transfer;
+	pub type CustodyTransfer = pallet_custody_transfer;
 
 	#[runtime::pallet_index(9)]
 	pub type Permissions = pallet_permissions;
@@ -237,4 +237,7 @@ mod runtime {
 
 	#[runtime::pallet_index(11)]
 	pub type IotMonitoring = pallet_iot_monitoring;
+
+	#[runtime::pallet_index(12)]
+	pub type Recall = pallet_recall;
 }

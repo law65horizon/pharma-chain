@@ -23,6 +23,7 @@ use sp_consensus_aura::sr25519::AuthorityId as AuraId;
 use sp_consensus_grandpa::AuthorityId as GrandpaId;
 use sp_genesis_builder::{self, PresetId};
 use sp_keyring::Sr25519Keyring;
+use sp_core::crypto::Ss58Codec; 
 
 // Returns the genesis config presets populated with given parameters.
 fn testnet_genesis(
@@ -60,6 +61,19 @@ pub fn development_config_genesis() -> Value {
 			Sr25519Keyring::Bob.to_account_id(),
 			Sr25519Keyring::AliceStash.to_account_id(),
 			Sr25519Keyring::BobStash.to_account_id(),
+
+			// custom accounts from Polkadot.js
+			AccountId::from_ss58check("5EChsHY67fSLBXfbzjpiwMKBeC3sE197aZvUXwd6YUvMTJSE")
+			   .expect("Invalid SS58 address for development genesis"),
+			
+			AccountId::from_ss58check("5Cok8667K5jZyH8GnnPtrWKMoAcvqmr41wmVmkvfmsYd45W8")
+			   .expect("Invalid SS58 address for development genesis"),
+
+			AccountId::from_ss58check("5EnzFM7bjDyUnMtEbLoukzCMuVCA8g2thxrkJbAVYV8dYA7a")
+			   .expect("Invalid SS58 address for development genesis"),
+
+			AccountId::from_ss58check("5Ef6MqNnZVPR2QguTqL1GTGhrEfiTjag52aFg5SaNKhosrqw")
+			    .expect("Invalid SS58 address for development genesis"),
 		],
 		sp_keyring::Sr25519Keyring::Alice.to_account_id(),
 	)
@@ -67,6 +81,26 @@ pub fn development_config_genesis() -> Value {
 
 /// Return the local genesis config preset.
 pub fn local_config_genesis() -> Value {
+	let mut extra_accounts = vec![
+		AccountId::from_ss58check("5EChsHY67fSLBXfbzjpiwMKBeC3sE197aZvUXwd6YUvMTJSE")
+		   .expect("Invalid SS58 address for development genesis"),
+		
+		AccountId::from_ss58check("5Cok8667K5jZyH8GnnPtrWKMoAcvqmr41wmVmkvfmsYd45W8")
+		   .expect("Invalid SS58 address for development genesis"),
+
+		AccountId::from_ss58check("5EnzFM7bjDyUnMtEbLoukzCMuVCA8g2thxrkJbAVYV8dYA7a")
+		   .expect("Invalid SS58 address for development genesis"),
+
+		AccountId::from_ss58check("5Ef6MqNnZVPR2QguTqL1GTGhrEfiTjag52aFg5SaNKhosrqw")
+			.expect("Invalid SS58 address for development genesis"),
+	];
+
+	let mut endowed_accounts: Vec<AccountId> = Sr25519Keyring::iter()
+	   .filter(|v| v != &Sr25519Keyring::One && v != &Sr25519Keyring::Two)
+	   .map(|v| v.to_account_id())
+	   .collect();
+
+	endowed_accounts.append(&mut extra_accounts);
 	testnet_genesis(
 		vec![
 			(
@@ -78,10 +112,11 @@ pub fn local_config_genesis() -> Value {
 				sp_keyring::Ed25519Keyring::Bob.public().into(),
 			),
 		],
-		Sr25519Keyring::iter()
-			.filter(|v| v != &Sr25519Keyring::One && v != &Sr25519Keyring::Two)
-			.map(|v| v.to_account_id())
-			.collect::<Vec<_>>(),
+		// Sr25519Keyring::iter()
+		// 	.filter(|v| v != &Sr25519Keyring::One && v != &Sr25519Keyring::Two)
+		// 	.map(|v| v.to_account_id())
+		// 	.collect::<Vec<_>>(),
+		endowed_accounts,
 		Sr25519Keyring::Alice.to_account_id(),
 	)
 }

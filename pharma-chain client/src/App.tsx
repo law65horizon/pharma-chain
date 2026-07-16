@@ -38,7 +38,11 @@ import DistributorBatchDetails from './components/distributor/DistributorBatchDe
 import DistributorTransfer from './components/distributor/DistributorTransfer';
 import VerifyAndDispense from './components/pharmacy/VerifyAndDispense';
 import PharmacyIncomingTransfers from './components/pharmacy/PharmacyIncomingTransfers';
+import PharmacyInventory from './components/pharmacy/PharmacyInventory';
+import PharmacyBatchDetails from './components/pharmacy/PharmacyBatchDetails';
 import ColdChainMonitor from './pages/Monitor';
+import RegulatorDashboard from './components/regulator/RegulatorDashboard';
+import InitiateRecall from './components/manufacturer/InitiateRecall';
 
 // Protected Route Component
 const ProtectedRoute: React.FC<{ 
@@ -104,6 +108,7 @@ const ProtectedRoute: React.FC<{
 
   // Check if organization is active
   if (organization?.status !== 'Active') {
+    console.log({status: organization})
     return (
       <div style={{
         display: 'flex',
@@ -332,16 +337,61 @@ const AppContent: React.FC = () => {
         />
 
         <Route 
-          path="coldchain/batch/:batchId" 
+          path="/pharmacy/transfers/:transferId/accept" 
           element={
-            <ProtectedRoute allowedRoles={[OrganizationType.Pharmacy, OrganizationType.Distributor, OrganizationType.Manufacturer, OrganizationType.Regulator]}>
-              <ColdChainMonitor />
+            <ProtectedRoute allowedRoles={[OrganizationType.Pharmacy]}>
+              <AcceptTransfer />
             </ProtectedRoute>
           } 
         />
 
-        
+        <Route 
+          path="/pharmacy/batch/:batchId" 
+          element={
+            <ProtectedRoute allowedRoles={[OrganizationType.Pharmacy]}>
+              <PharmacyBatchDetails />
+            </ProtectedRoute>
+          } 
+        />
 
+        <Route 
+          path="/pharmacy/inventory" 
+          element={
+            <ProtectedRoute allowedRoles={[OrganizationType.Pharmacy]}>
+              <PharmacyInventory />
+            </ProtectedRoute>
+          } 
+        />
+
+        <Route
+          path="coldchain/batch/:batchId"
+          element={
+            <ProtectedRoute allowedRoles={[OrganizationType.Pharmacy, OrganizationType.Distributor, OrganizationType.Manufacturer, OrganizationType.Regulator]}>
+              <ColdChainMonitor />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Regulator Routes */}
+        <Route
+          path="/regulator/dashboard"
+          element={
+            <ProtectedRoute allowedRoles={[OrganizationType.Regulator]}>
+              <RegulatorDashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Recall initiation - manufacturers (own products) and regulators (any product) */}
+        <Route
+          path="/recall/initiate/:productId"
+          element={
+            <ProtectedRoute allowedRoles={[OrganizationType.Manufacturer, OrganizationType.Regulator]}>
+              <InitiateRecall />
+            </ProtectedRoute>
+          }
+        />
+        
         <Route path="/" element={<Navigate to="/login" replace />} />
         {/* <Route path="*" element={<Navigate to="/login" replace />} /> */}
         {/* Additional routes will go here */}

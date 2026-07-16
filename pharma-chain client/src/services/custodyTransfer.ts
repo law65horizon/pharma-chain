@@ -88,40 +88,40 @@ class CustodyTransferService {
             account.address,
             { signer: injector.signer }, // CRITICAL: Pass the signer explicitly
             ({ status, events, dispatchError }) => {
-              if (status.isInBlock) {
-                console.log(`Transaction included at blockHash ${status.asInBlock}`);
+              // Resolve as soon as the extrinsic is InBlock - do not make the
+              // user wait for finalization (~2 extra blocks / 12+s) for normal
+              // operations. Block time is 6s per the chain spec.
+              if (dispatchError) {
+                if (dispatchError.isModule) {
+                  const decoded = api.registry.findMetaError(dispatchError.asModule);
+                  const { docs, name, section } = decoded;
+                  reject(new Error(`${section}.${name}: ${docs.join(' ')}`));
+                } else {
+                  reject(new Error(dispatchError.toString()));
+                }
+                return;
               }
 
-              if (status.isFinalized) {
-                console.log(`Transaction finalized at blockHash ${status.asFinalized}`);
-                
-                if (dispatchError) {
-                  if (dispatchError.isModule) {
-                    const decoded = api.registry.findMetaError(dispatchError.asModule);
-                    const { docs, name, section } = decoded;
-                    reject(new Error(`${section}.${name}: ${docs.join(' ')}`));
-                  } else {
-                    reject(new Error(dispatchError.toString()));
-                  }
-                } else {
-                  const transferEvent = events.find(
-                    ({ event }) =>
-                      event.section === 'custodyTransfer' &&
-                      event.method === 'TransferInitiated'
-                  );
+              if (status.isInBlock) {
+                console.log(`Transaction included at blockHash ${status.asInBlock}`);
 
-                  if (transferEvent) {
-                    const [transferId]: any = transferEvent.event.data;
-                    resolve({
-                      blockHash: status.asFinalized.toHex(),
-                      transferId: transferId.toNumber(),
-                    });
-                  } else {
-                    resolve({
-                      blockHash: status.asFinalized.toHex(),
-                      transferId: -1,
-                    });
-                  }
+                const transferEvent = events.find(
+                  ({ event }) =>
+                    event.section === 'custodyTransfer' &&
+                    event.method === 'TransferInitiated'
+                );
+
+                if (transferEvent) {
+                  const [transferId]: any = transferEvent.event.data;
+                  resolve({
+                    blockHash: status.asInBlock.toHex(),
+                    transferId: transferId.toNumber(),
+                  });
+                } else {
+                  resolve({
+                    blockHash: status.asInBlock.toHex(),
+                    transferId: -1,
+                  });
                 }
               }
             }
@@ -151,24 +151,20 @@ class CustodyTransferService {
             account.address,
             { signer: injector.signer }, // CRITICAL: Pass the signer explicitly
             ({ status, dispatchError }) => {
-              if (status.isInBlock) {
-                console.log(`Transaction included at blockHash ${status.asInBlock}`);
+              if (dispatchError) {
+                if (dispatchError.isModule) {
+                  const decoded = api.registry.findMetaError(dispatchError.asModule);
+                  const { docs, name, section } = decoded;
+                  reject(new Error(`${section}.${name}: ${docs.join(' ')}`));
+                } else {
+                  reject(new Error(dispatchError.toString()));
+                }
+                return;
               }
 
-              if (status.isFinalized) {
-                console.log(`Transaction finalized at blockHash ${status.asFinalized}`);
-                
-                if (dispatchError) {
-                  if (dispatchError.isModule) {
-                    const decoded = api.registry.findMetaError(dispatchError.asModule);
-                    const { docs, name, section } = decoded;
-                    reject(new Error(`${section}.${name}: ${docs.join(' ')}`));
-                  } else {
-                    reject(new Error(dispatchError.toString()));
-                  }
-                } else {
-                  resolve({ blockHash: status.asFinalized.toHex() });
-                }
+              if (status.isInBlock) {
+                console.log(`Transaction included at blockHash ${status.asInBlock}`);
+                resolve({ blockHash: status.asInBlock.toHex() });
               }
             }
           )
@@ -183,7 +179,7 @@ class CustodyTransferService {
   async rejectTransfer(
     account: InjectedAccountWithMeta,
     transferId: number,
-    custodianAccount: string,
+    // custodianAccount: string,
     reason: string
   ): Promise<TransactionResult> {
     try {
@@ -194,29 +190,25 @@ class CustodyTransferService {
 
       return new Promise((resolve, reject) => {
         api.tx.custodyTransfer
-          .rejectTransfer(transferId, custodianAccount, reason)
+          .rejectTransfer(transferId, reason)
           .signAndSend(
             account.address,
             { signer: injector.signer }, // CRITICAL: Pass the signer explicitly
             ({ status, dispatchError }) => {
-              if (status.isInBlock) {
-                console.log(`Transaction included at blockHash ${status.asInBlock}`);
+              if (dispatchError) {
+                if (dispatchError.isModule) {
+                  const decoded = api.registry.findMetaError(dispatchError.asModule);
+                  const { docs, name, section } = decoded;
+                  reject(new Error(`${section}.${name}: ${docs.join(' ')}`));
+                } else {
+                  reject(new Error(dispatchError.toString()));
+                }
+                return;
               }
 
-              if (status.isFinalized) {
-                console.log(`Transaction finalized at blockHash ${status.asFinalized}`);
-                
-                if (dispatchError) {
-                  if (dispatchError.isModule) {
-                    const decoded = api.registry.findMetaError(dispatchError.asModule);
-                    const { docs, name, section } = decoded;
-                    reject(new Error(`${section}.${name}: ${docs.join(' ')}`));
-                  } else {
-                    reject(new Error(dispatchError.toString()));
-                  }
-                } else {
-                  resolve({ blockHash: status.asFinalized.toHex() });
-                }
+              if (status.isInBlock) {
+                console.log(`Transaction included at blockHash ${status.asInBlock}`);
+                resolve({ blockHash: status.asInBlock.toHex() });
               }
             }
           )

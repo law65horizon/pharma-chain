@@ -9,6 +9,7 @@ import {
   Alert,
   Paper,
   Divider,
+  Button,
 } from '@mui/material';
 import {
   ThermostatAuto,
@@ -17,9 +18,11 @@ import {
   CheckCircle,
   SignalCellularAlt,
   Timeline,
+  ArrowBack,
 } from '@mui/icons-material';
 import { create } from 'zustand';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
+import { SIM_SERVICE_WS_URL, STREAM_AUTH_TOKEN } from '../utils/constants';
 
 interface TemperatureReading {
   deviceId: string;
@@ -117,7 +120,17 @@ const useWebSocketConnection = (batchId: number) => {
         wsRef.current.close();
       }
 
-      const ws = new WebSocket('ws://localhost:3001');
+      if (!STREAM_AUTH_TOKEN) {
+        console.error(
+          '[Dashboard] VITE_STREAM_AUTH_TOKEN is not set - cannot authenticate to the sensor gateway. ' +
+          'Set it in pharma-chain-client/.env to match a token configured in the simulation service.'
+        );
+        addAlert('Sensor feed not configured (missing auth token)', 'error');
+        return;
+      }
+
+      console.log({SIM_SERVICE_WS_URL, STREAM_AUTH_TOKEN})
+      const ws = new WebSocket(`${SIM_SERVICE_WS_URL}?token=${encodeURIComponent(STREAM_AUTH_TOKEN)}`);
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -486,11 +499,21 @@ const AlertsList: React.FC = () => {
 
 const ColdChainMonitor: React.FC = () => {
   const { batchId } = useParams<{ batchId: string }>();
+  console.log({batchId})
   useWebSocketConnection(parseInt(batchId!));
+  const navigate = useNavigate();
+
   // usePredictionEngine();
 
   return (
     <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1200, mx: 'auto' }}>
+      <Button
+            startIcon={<ArrowBack />}
+            onClick={() => navigate(`/distributor/batch/${batchId}`)}
+            sx={{ mb: 1 }}
+          >
+            Back to Details
+          </Button>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4 }}>
         <Typography variant="h4" sx={{ fontWeight: 600 }}>
           Cold Chain Monitor

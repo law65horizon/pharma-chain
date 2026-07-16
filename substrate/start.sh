@@ -1,0 +1,1 @@
+ ./target/release/solochain-template-node --dev --base-path ./chain-state

@@ -39,6 +39,7 @@ import {
   Visibility,
   Refresh,
   Dashboard,
+  Logout,
 } from '@mui/icons-material';
 import { useAuth } from '../../contexts/AuthContext';
 import custodyTransferService from '../../services/custodyTransfer';
@@ -48,7 +49,7 @@ import { CustodyTransfer, Batch, BatchStatus, Organization } from '../../types';
 
 const DistributorDashboard: React.FC = () => {
   const navigate = useNavigate();
-  const { organization } = useAuth();
+  const { organization, logout } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -171,14 +172,25 @@ const DistributorDashboard: React.FC = () => {
               Welcome back, {organization?.name}
             </Typography>
           </Box>
-          <Button
-            variant="outlined"
-            startIcon={<Refresh />}
-            onClick={loadDashboardData}
-          >
-            Refresh
-          </Button>
+          
         </Stack>
+        <Stack direction={"row"} gap={2}>
+                  <Button
+                  variant="outlined"
+                  startIcon={<Refresh />}
+                  onClick={loadDashboardData}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  style={{borderColor: 'red', color: 'red'}}
+                  variant="outlined"
+                  startIcon={<Logout color={'error'} />}
+                  onClick={logout}
+                >
+                  Logout
+                </Button>
+                </Stack>
       </Stack>
 
       {error && (

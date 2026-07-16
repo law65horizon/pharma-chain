@@ -36,9 +36,20 @@ fn register_organization_works() {
         let new_account = 200;
         let name = b"NewPharma".to_vec();
         
-        // Register new organization
+        // Only AdminOrigin (root for MVP) can register — signed origin must be rejected
+        assert_noop!(
+            Permissions::register_organization(
+                RuntimeOrigin::signed(caller),
+                new_account,
+                name.clone(),
+                OrganizationType::Manufacturer,
+            ),
+            sp_runtime::DispatchError::BadOrigin
+        );
+
+        // Root can register
         assert_ok!(Permissions::register_organization(
-            RuntimeOrigin::signed(caller),
+            RuntimeOrigin::root(),
             new_account,
             name.clone(),
             OrganizationType::Manufacturer,
@@ -84,7 +95,7 @@ fn register_duplicate_account_fails() {
         // Try to register with existing account
         assert_noop!(
             Permissions::register_organization(
-                RuntimeOrigin::signed(caller),
+                RuntimeOrigin::root(),
                 existing_account,
                 name,
                 OrganizationType::Manufacturer,
@@ -104,7 +115,7 @@ fn register_long_name_fails() {
         
         assert_noop!(
             Permissions::register_organization(
-                RuntimeOrigin::signed(caller),
+                RuntimeOrigin::root(),
                 new_account,
                 long_name,
                 OrganizationType::Manufacturer,
@@ -325,7 +336,7 @@ fn get_orgs_by_type_works() {
         
         // Register another manufacturer
         assert_ok!(Permissions::register_organization(
-            RuntimeOrigin::signed(100),
+            RuntimeOrigin::root(),
             200,
             b"NewMfg".to_vec(),
             OrganizationType::Manufacturer,

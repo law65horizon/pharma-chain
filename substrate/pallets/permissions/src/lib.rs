@@ -20,18 +20,24 @@ mod tests;
 #[frame_support::pallet]
 pub mod pallet {
     use frame_support::pallet_prelude::*;
+    use frame_support::traits::EnsureOrigin;
     use frame_system::pallet_prelude::*;
     use alloc::vec::Vec;
 
     /// Organization types in the pharmaceutical supply chain
-    #[derive(Clone, Encode, Decode, Eq, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen, DecodeWithMemTracking, )]
-    #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize))]
-    pub enum OrganizationType {
-        Manufacturer,
-        Distributor,
-        Pharmacy,
-        Regulator,
-    }
+    #[derive(
+    Clone, Encode, Decode, Eq, PartialEq,
+    RuntimeDebug, TypeInfo, MaxEncodedLen,
+    DecodeWithMemTracking,
+    serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]  // optional, but conventional
+pub enum OrganizationType {
+    Manufacturer,
+    Distributor,
+    Pharmacy,
+    Regulator,
+}
 
     /// Organization status
     #[derive(Clone, Encode, Decode, Eq, PartialEq, RuntimeDebug, TypeInfo, MaxEncodedLen, DecodeWithMemTracking)]
@@ -59,6 +65,17 @@ pub mod pallet {
     pub trait Config: frame_system::Config {
         /// The overarching event type
         type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
+
+        /// Origin that can register, suspend, reactivate, and update organizations.
+        /// Wired to `EnsureRoot<AccountId>` for MVP; swap for a governance origin later
+        /// without touching any pallet code.
+        type AdminOrigin: EnsureOrigin<Self::RuntimeOrigin>;
+
+        /// Origin that represents a verified regulator.
+        /// Reserved for future use in regulator-gated extrinsics; defined here so
+        /// downstream pallets (pharma-product, recall) can refer to the same type
+        /// via their own Config bounds.
+        type RegulatorOrigin: EnsureOrigin<Self::RuntimeOrigin>;
     }
 
     // ===== STORAGE =====
@@ -101,48 +118,48 @@ pub mod pallet {
         ValueQuery,
     >;
 
-    // // ===== GENESIS CONFIG =====
+    // ===== GENESIS CONFIG =====
 
-    // #[pallet::genesis_config]
-    // pub struct GenesisConfig<T: Config> {
-    //     pub organizations: Vec<(T::AccountId, Vec<u8>, OrganizationType)>,
-    // }
+    #[pallet::genesis_config]
+    pub struct GenesisConfig<T: Config> {
+        pub organizations: Vec<(T::AccountId, Vec<u8>, OrganizationType)>,
+    }
 
-    // impl<T: Config> Default for GenesisConfig<T> {
-    //     fn default() -> Self {
-    //         Self { organizations: Vec::new() }
-    //     }
-    // }
+    impl<T: Config> Default for GenesisConfig<T> {
+        fn default() -> Self {
+            Self { organizations: Vec::new() }
+        }
+    }
 
-    // #[pallet::genesis_build]
-    // impl<T: Config> BuildGenesisConfig for GenesisConfig<T> {
-    //     fn build(&self) {
-    //         for (account, name, org_type) in &self.organizations {
-    //             let org_id = NextOrganizationId::<T>::get();
-                
-    //             let bounded_name = BoundedVec::<u8, ConstU32<128>>::try_from(name.clone())
-    //                 .expect("Organization name too long");
-                
-    //             let org = Organization {
-    //                 org_id,
-    //                 name: bounded_name,
-    //                 org_type: org_type.clone(),
-    //                 account_id: account.clone(),
-    //                 status: OrganizationStatus::Active,
-    //                 created_at: 0u32.into(),
-    //             };
+    #[pallet::genesis_build]
+    impl<T: Config> BuildGenesisConfig for GenesisConfig<T> {
+        fn build(&self) {
+            for (account, name, org_type) in &self.organizations {
+                let org_id = NextOrganizationId::<T>::get();
 
-    //             Organizations::<T>::insert(org_id, org);
-    //             AccountToOrg::<T>::insert(account.clone(), org_id);
-                
-    //             OrganizationsByType::<T>::mutate(org_type, |orgs| {
-    //                 orgs.try_push(org_id).expect("Too many organizations");
-    //             });
+                let bounded_name = BoundedVec::<u8, ConstU32<128>>::try_from(name.clone())
+                    .expect("Organization name too long");
 
-    //             NextOrganizationId::<T>::put(org_id + 1);
-    //         }
-    //     }
-    // }
+                let org = Organization {
+                    org_id,
+                    name: bounded_name,
+                    org_type: org_type.clone(),
+                    account_id: account.clone(),
+                    status: OrganizationStatus::Active,
+                    created_at: 0u32.into(),
+                };
+
+                Organizations::<T>::insert(org_id, org);
+                AccountToOrg::<T>::insert(account.clone(), org_id);
+
+                OrganizationsByType::<T>::try_mutate(org_type, |orgs| {
+                    orgs.try_push(org_id)
+                }).expect("Too many organizations");
+
+                NextOrganizationId::<T>::put(org_id + 1);
+            }
+        }
+    }
 
     // ===== EVENTS =====
 
@@ -204,9 +221,9 @@ pub mod pallet {
             name: Vec<u8>,
             org_type: OrganizationType,
         ) -> DispatchResult {
-            // For MVP, allow anyone to register (for testing)
-            // In production, gate with: ensure_root(origin)?;
-            let _who = ensure_signed(origin)?;
+            // AdminOrigin is wired to EnsureRoot<AccountId> in the runtime for MVP.
+            // When governance is added, only the runtime config changes — not this line.
+            T::AdminOrigin::ensure_origin(origin)?;
 
             // Validate account not already registered
             ensure!(
@@ -262,8 +279,8 @@ pub mod pallet {
             origin: OriginFor<T>,
             org_id: u64,
         ) -> DispatchResult {
-            // Only root can suspend (admin/regulator in production)
-            ensure_root(origin)?;
+            // Only AdminOrigin can suspend (root for MVP, governance later)
+            T::AdminOrigin::ensure_origin(origin)?;
 
             // Get organization
             let mut org = Organizations::<T>::get(org_id)
@@ -289,8 +306,8 @@ pub mod pallet {
             origin: OriginFor<T>,
             org_id: u64,
         ) -> DispatchResult {
-            // Only root can reactivate
-            ensure_root(origin)?;
+            // Only AdminOrigin can reactivate
+            T::AdminOrigin::ensure_origin(origin)?;
 
             // Get organization
             let mut org = Organizations::<T>::get(org_id)
@@ -317,8 +334,8 @@ pub mod pallet {
             org_id: u64,
             new_account: T::AccountId,
         ) -> DispatchResult {
-            // Only root can update accounts
-            ensure_root(origin)?;
+            // Only AdminOrigin can update accounts
+            T::AdminOrigin::ensure_origin(origin)?;
 
             // Ensure new account not already registered
             ensure!(

@@ -1,11 +1,31 @@
 use crate as pallet_custody_transfer;
 use frame_support::{
     derive_impl,
-    traits::{ConstU16, ConstU64}
+    traits::{ConstU16, ConstU64, UnixTime}
 };
+use frame_system::EnsureRoot;
 use sp_runtime::{BuildStorage, traits::{BlakeTwo256, IdentityLookup}};
+use core::cell::Cell;
 
 type Block = frame_system::mocking::MockBlock<Test>;
+
+// ===== MOCK UNIX TIME =====
+
+thread_local! {
+    static MOCK_TIME: Cell<u64> = Cell::new(1_000_000);
+}
+
+pub struct MockTime;
+
+impl MockTime {
+    pub fn set(ts: u64) { MOCK_TIME.with(|t| t.set(ts)); }
+}
+
+impl UnixTime for MockTime {
+    fn now() -> core::time::Duration {
+        core::time::Duration::from_secs(MOCK_TIME.with(|t| t.get()))
+    }
+}
 
 #[frame_support::runtime]
 mod runtime {
@@ -47,10 +67,13 @@ impl frame_system::Config for Test {
 
 impl pallet_permissions::Config for Test {
     type RuntimeEvent = RuntimeEvent;
+    type AdminOrigin = EnsureRoot<u64>;
+	type RegulatorOrigin = EnsureRoot<u64>;
 }
 
 impl pallet_pharma_product::Config for Test {
     type RuntimeEvent = RuntimeEvent;
+    type UnixTime = MockTime;
 }
 
 impl pallet_custody_transfer::Config for Test {
@@ -96,8 +119,8 @@ pub fn create_test_batch() -> (u64, u64) {
     assert!(PharmaProduct::create_batch(
         RuntimeOrigin::signed(1),
         0, // product_id
-        100,
-        10000,
+        500_000,   // manufacturing_date (unix ts)
+        2_000_000, // expiration_date (unix ts, after MockTime default of 1_000_000)
         5000,
         b"Facility A".to_vec(),
     ).is_ok());

@@ -38,6 +38,7 @@ import {
   QrCodeScanner,
   Notifications,
   Refresh,
+  Logout,
 } from '@mui/icons-material';
 import { useAuth } from '../../contexts/AuthContext';
 import custodyTransferService from '../../services/custodyTransfer';
@@ -47,7 +48,7 @@ import { CustodyTransfer, Batch, BatchStatus, Organization } from '../../types';
 
 const PharmacyDashboard: React.FC = () => {
   const navigate = useNavigate();
-  const { organization } = useAuth();
+  const { organization, logout } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -164,13 +165,23 @@ const PharmacyDashboard: React.FC = () => {
             </Typography>
           </Box>
         </Stack>
-        <Button
+        <Stack direction={"row"} gap={2}>
+          <Button
           variant="outlined"
           startIcon={<Refresh />}
           onClick={loadDashboardData}
         >
           Refresh
         </Button>
+        <Button
+          style={{borderColor: 'red', color: 'red'}}
+          variant="outlined"
+          startIcon={<Logout color={'error'} />}
+          onClick={logout}
+        >
+          Logout
+        </Button>
+        </Stack>
       </Stack>
 
       {error && (

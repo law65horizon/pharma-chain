@@ -127,6 +127,60 @@ export interface InitiateTransferFormData {
   notes: string;
 }
 
+// Recall types (pallet_recall)
+export enum RecallClass {
+  ClassI = 'ClassI',
+  ClassII = 'ClassII',
+  ClassIII = 'ClassIII',
+}
+
+export enum RecallStatus {
+  Recalled = 'Recalled',
+  Completed = 'Completed',
+  Terminated = 'Terminated',
+}
+
+export enum InitiatorType {
+  Manufacturer = 'Manufacturer',
+  Regulator = 'Regulator',
+}
+
+export interface RecallRecord {
+  recallId: number;
+  productId: number;
+  affectedBatches: number[];
+  class: RecallClass;
+  reason: string;
+  initiatorType: InitiatorType;
+  initiatedByAccount: string;
+  initiatedByOrg: number;
+  status: RecallStatus;
+  totalRecalledQuantity: number;
+  initiatedAt: number;
+  terminatedAt: number | null;
+  terminationNotes: string | null;
+}
+
+export interface RecallNotification {
+  recallId: number;
+  productId: number;
+  affectedBatchIds: number[];
+  class: RecallClass;
+  notifiedAt: number;
+  acknowledged: boolean;
+}
+
+export interface InitiateRecallFormData {
+  productId: number;
+  affectedBatches: number[];
+  recallClass: RecallClass;
+  reason: string;
+}
+
+export interface RecallResult extends TransactionResult {
+  recallId?: number;
+}
+
 // Validation types
 export interface ValidationResult {
   isValid: boolean;

@@ -7,8 +7,9 @@ edition = "2021"
 
 [workspace]
 members = [
-    "node", "pallets/custody-transfer", "pallets/iot-monitoring", "pallets/permissions", "pallets/pharma-product",
+    "node",
     "pallets/template",
+    "pallets/recall",
     "runtime",
 ]
 resolver = "2"
@@ -72,6 +73,7 @@ sp-storage = { version = "22.0.0", default-features = false }
 sp-transaction-pool = { version = "36.0.0", default-features = false }
 sp-version = { version = "39.0.0", default-features = false }
 substrate-wasm-builder = { version = "26.0.1", default-features = false }
+pallet-recall = { path = "./pallets/recall", default-features = false }
 
 [profile.release]
 opt-level = 3

@@ -1930,23 +1930,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "custody-transfer"
-version = "0.1.0"
-dependencies = [
- "frame-benchmarking",
- "frame-support",
- "frame-system",
- "pallet-permissions",
- "pallet-pharma-product",
- "parity-scale-codec",
- "scale-info",
- "serde",
- "sp-core",
- "sp-io",
- "sp-runtime",
-]
-
-[[package]]
 name = "cxx"
 version = "1.0.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5900,6 +5883,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pallet-custody-transfer"
+version = "0.1.0"
+dependencies = [
+ "frame-benchmarking",
+ "frame-support",
+ "frame-system",
+ "pallet-permissions",
+ "pallet-pharma-product",
+ "parity-scale-codec",
+ "scale-info",
+ "serde",
+ "sp-core",
+ "sp-io",
+ "sp-runtime",
+]
+
+[[package]]
 name = "pallet-grandpa"
 version = "40.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5962,6 +5962,23 @@ dependencies = [
  "frame-support",
  "frame-system",
  "pallet-permissions",
+ "parity-scale-codec",
+ "scale-info",
+ "serde",
+ "sp-core",
+ "sp-io",
+ "sp-runtime",
+]
+
+[[package]]
+name = "pallet-recall"
+version = "0.1.0"
+dependencies = [
+ "frame-benchmarking",
+ "frame-support",
+ "frame-system",
+ "pallet-permissions",
+ "pallet-pharma-product",
  "parity-scale-codec",
  "scale-info",
  "serde",
@@ -9526,7 +9543,6 @@ dependencies = [
 name = "solochain-template-runtime"
 version = "0.1.0"
 dependencies = [
- "custody-transfer",
  "frame-benchmarking",
  "frame-executive",
  "frame-metadata-hash-extension",
@@ -9537,10 +9553,12 @@ dependencies = [
  "frame-try-runtime",
  "pallet-aura",
  "pallet-balances",
+ "pallet-custody-transfer",
  "pallet-grandpa",
  "pallet-iot-monitoring",
  "pallet-permissions",
  "pallet-pharma-product",
+ "pallet-recall",
  "pallet-sudo",
  "pallet-template",
  "pallet-timestamp",

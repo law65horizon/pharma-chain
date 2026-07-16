@@ -46,6 +46,7 @@ fn initiate_transfer_works() {
                 batch_id,
                 from_org_id: 0,
                 to_org_id: distributor_org_id,
+                initiated_by: manufacturer,
             }
             .into(),
         );
@@ -97,6 +98,7 @@ fn initiate_transfer_invalid_recipient_fails() {
     new_test_ext().execute_with(|| {
         let (_product_id, batch_id) = create_test_batch();
         let manufacturer = 1;
+        let to_org_id = 2;
         let invalid_org_id = 999;
 
         // Try to transfer to non-existent org
@@ -108,6 +110,17 @@ fn initiate_transfer_invalid_recipient_fails() {
                 b"Notes".to_vec(),
             ),
             Error::<Test>::RecipientNotFound
+        );
+
+        // Try to transfer to invalid org type
+        assert_noop!(
+            CustodyTransfer::initiate_transfer(
+                RuntimeOrigin::signed(manufacturer), 
+                batch_id, 
+                to_org_id, 
+                b"notes".to_vec(),
+            ),
+            Error::<Test>::InvalidTransferDirection
         );
     });
 }
@@ -141,7 +154,7 @@ fn accept_transfer_works() {
 
         // Check removed from pending
         let pending = CustodyTransfer::get_pending_transfers(distributor_org_id);
-        // assert_eq!(pending, vec![]);
+        assert_eq!(pending, vec![0u64; 0]);
 
         // Check batch custodian updated
         let batch = PharmaProduct::batches(batch_id).unwrap();
@@ -156,6 +169,7 @@ fn accept_transfer_works() {
                 transfer_id: 0,
                 batch_id,
                 by_org_id: distributor_org_id,
+                accepted_by: distributor,
             }
             .into(),
         );
@@ -256,7 +270,7 @@ fn reject_transfer_works() {
 
         // Check removed from pending
         let pending = CustodyTransfer::get_pending_transfers(distributor_org_id);
-        // assert_eq!(pending, vec![]);
+        assert_eq!(pending, vec![0u64; 0]);
 
         // Check batch custodian unchanged (still manufacturer)
         let batch = PharmaProduct::batches(batch_id).unwrap();
@@ -314,7 +328,7 @@ fn complete_supply_chain_flow() {
 
         // Check inventories
         let mfg_inventory = PharmaProduct::get_batches_for_custodian(manufacturer_org_id);
-        // assert_eq!(mfg_inventory, vec![]);
+        assert_eq!(mfg_inventory, vec![0u64; 0]);
 
         let dist_inventory = PharmaProduct::get_batches_for_custodian(distributor_org_id);
         assert_eq!(dist_inventory, vec![batch_id]);
@@ -341,7 +355,7 @@ fn complete_supply_chain_flow() {
 
         // Check final inventories
         let dist_inventory = PharmaProduct::get_batches_for_custodian(distributor_org_id);
-        // assert_eq!(dist_inventory, vec![]);
+        assert_eq!(dist_inventory, vec![0u64; 0]);
 
         let pharm_inventory = PharmaProduct::get_batches_for_custodian(pharmacy_org_id);
         assert_eq!(pharm_inventory, vec![batch_id]);

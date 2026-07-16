@@ -411,6 +411,14 @@ const ManufacturerDashboard = () => {
                           }}>
                             <ViewIcon />
                           </IconButton>
+                          {!['Recalled', 'Expired', 'Dispensed'].includes(batch.status) && (
+                            <IconButton size="small" color="error" title="Initiate recall" onClick={(e) => {
+                              e.stopPropagation();
+                              navigate(`/recall/initiate/${batch.productId}`);
+                            }}>
+                              <WarningIcon />
+                            </IconButton>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}

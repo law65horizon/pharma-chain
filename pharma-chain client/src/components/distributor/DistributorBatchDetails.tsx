@@ -35,6 +35,8 @@ import {
   LocalShipping,
   History,
   CheckCircle,
+  Timeline,
+  Sensors,
 } from '@mui/icons-material';
 import { useAuth } from '../../contexts/AuthContext';
 import pharmaProductService from '../../services/pharmaProduct';
@@ -184,15 +186,24 @@ const DistributorBatchDetails: React.FC = () => {
             Batch #{batch.batchId}
           </Typography>
         </Box>
-        {canTransfer && (
+        <Stack gap={1} direction="row">
           <Button
-            variant="contained"
-            startIcon={<Send />}
-            onClick={() => navigate(`/distributor/batch/${batch.batchId}/transfer`)}
+            variant="outlined"
+            startIcon={<Sensors />}
+            onClick={() => navigate(`/coldchain/batch/${batch.batchId}`)}
           >
-            Transfer to Pharmacy
+            Monitor
           </Button>
-        )}
+          {canTransfer && (
+            <Button
+              variant="contained"
+              startIcon={<Send />}
+              onClick={() => navigate(`/distributor/batch/${batch.batchId}/transfer`)}
+            >
+              Transfer to Pharmacy
+            </Button>
+          )}
+        </Stack>
       </Stack>
 
       {error && (
